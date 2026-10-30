@@ -216,7 +216,7 @@ public class MainActivity extends Activity {
    if(path.equals("/upload")||path.equals("/upload/")||path.equals("/upload.html"))return asset("upload.html");
    if(path.equals("/upload.js")||path.equals("/upload.css"))return asset(path.substring(1));
    if(!local&&path.equals("/"))return asset("upload.html");
-   if(path.equals("/")||path.equals("/app.js")||path.equals("/style.css")||path.equals("/kids.css")||path.equals("/family.css")||path.equals("/family.js")||path.equals("/trip.js")||path.equals("/trip.css")||path.equals("/leaflet.js")||path.equals("/leaflet.css")||path.equals("/layout.js")||path.equals("/layout.css")||path.equals("/ical.js")||path.equals("/qr.js")){
+   if(path.equals("/")||path.equals("/app.js")||path.equals("/style.css")||path.equals("/kids.css")||path.equals("/family.css")||path.equals("/family.js")||path.equals("/trip.js")||path.equals("/trip.css")||path.equals("/maplibre-gl.js")||path.equals("/maplibre-gl.css")||path.equals("/leaflet.js")||path.equals("/leaflet.css")||path.equals("/layout.js")||path.equals("/layout.css")||path.equals("/ical.js")||path.equals("/qr.js")){
     if(!local)return error(Response.Status.FORBIDDEN,"This home-network link only uploads photos. Use your online Hearth page for family controls.");
     String name=path.equals("/")?"index.html":path.substring(1);
     return asset(name);
