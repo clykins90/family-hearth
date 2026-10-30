@@ -121,9 +121,19 @@ public class MainActivity extends Activity {
    JSONObject data=(JSONObject)value;
    double latitude=tripNumber(data.get("latitude")),longitude=tripNumber(data.get("longitude"));
    Object etaValue=data.get("etaMinutes");Double eta=etaValue==JSONObject.NULL?null:tripNumber(etaValue);
+   Object statusValue=data.has("status")?data.get("status"):"en_route";
+   if(!(statusValue instanceof String)||!LocalAccess.validTripStatus((String)statusValue))throw new IOException("Invalid trip status");
+   String status=(String)statusValue;
+   JSONObject home=null;Object homeValue=data.opt("home");
+   if(homeValue!=null&&homeValue!=JSONObject.NULL){
+    if(!(homeValue instanceof JSONObject))throw new IOException("Invalid home coordinates");
+    JSONObject coordinates=(JSONObject)homeValue;double homeLatitude=tripNumber(coordinates.get("latitude")),homeLongitude=tripNumber(coordinates.get("longitude"));
+    if(!LocalAccess.validCoordinates(homeLatitude,homeLongitude))throw new IOException("Invalid home coordinates");
+    home=new JSONObject().put("latitude",homeLatitude).put("longitude",homeLongitude);
+   }
    long updated=tripTimestamp(data.get("updatedAt")),expires=tripTimestamp(data.get("expiresAt")),now=System.currentTimeMillis();
-   if(!LocalAccess.validTrip(latitude,longitude,eta,updated,expires,now))throw new IOException("Invalid or expired trip");
-   JSONObject sanitized=new JSONObject().put("latitude",latitude).put("longitude",longitude).put("etaMinutes",eta==null?JSONObject.NULL:eta).put("updatedAt",updated).put("expiresAt",expires);
+   if(!LocalAccess.validTrip(latitude,longitude,eta,updated,expires,now)||!LocalAccess.validArrival(status,eta,updated,expires))throw new IOException("Invalid or expired trip");
+   JSONObject sanitized=new JSONObject().put("latitude",latitude).put("longitude",longitude).put("etaMinutes",eta==null?JSONObject.NULL:eta).put("updatedAt",updated).put("expiresAt",expires).put("status",status).put("home",home==null?JSONObject.NULL:home);
    synchronized(tripLock){latestTrip=new TripSnapshot(sanitized,expires,android.os.SystemClock.elapsedRealtime()+(expires-now));}
   }
   boolean pollTrip(){
@@ -206,7 +216,7 @@ public class MainActivity extends Activity {
    if(path.equals("/upload")||path.equals("/upload/")||path.equals("/upload.html"))return asset("upload.html");
    if(path.equals("/upload.js")||path.equals("/upload.css"))return asset(path.substring(1));
    if(!local&&path.equals("/"))return asset("upload.html");
-   if(path.equals("/")||path.equals("/app.js")||path.equals("/style.css")||path.equals("/kids.css")||path.equals("/family.css")||path.equals("/family.js")||path.equals("/trip.js")||path.equals("/trip.css")||path.equals("/layout.js")||path.equals("/layout.css")||path.equals("/ical.js")||path.equals("/qr.js")){
+   if(path.equals("/")||path.equals("/app.js")||path.equals("/style.css")||path.equals("/kids.css")||path.equals("/family.css")||path.equals("/family.js")||path.equals("/trip.js")||path.equals("/trip.css")||path.equals("/leaflet.js")||path.equals("/leaflet.css")||path.equals("/layout.js")||path.equals("/layout.css")||path.equals("/ical.js")||path.equals("/qr.js")){
     if(!local)return error(Response.Status.FORBIDDEN,"This home-network link only uploads photos. Use your online Hearth page for family controls.");
     String name=path.equals("/")?"index.html":path.substring(1);
     return asset(name);

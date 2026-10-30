@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import worker from '../worker/index.mjs';
 
 function setup(){
- const sqlite=new DatabaseSync(':memory:');for(const file of ['0001.sql','0002.sql','0003.sql','0004.sql'])sqlite.exec(readFileSync(new URL('../migrations/'+file,import.meta.url),'utf8'));
+ const sqlite=new DatabaseSync(':memory:');for(const file of ['0001.sql','0002.sql','0003.sql','0004.sql','0005.sql'])sqlite.exec(readFileSync(new URL('../migrations/'+file,import.meta.url),'utf8'));
  const prepare=sql=>({bind(...args){return {async first(){return sqlite.prepare(sql).get(...args)||null;},async all(){return {results:sqlite.prepare(sql).all(...args)};},async run(){return {meta:{changes:sqlite.prepare(sql).run(...args).changes}};}};}});
  const env={DB:{prepare,async batch(statements){sqlite.exec('BEGIN');try{const results=[];for(const s of statements)results.push(await s.run());sqlite.exec('COMMIT');return results;}catch(e){sqlite.exec('ROLLBACK');throw e;}}},AUTH_PEPPER:'a'.repeat(64),BOOTSTRAP_TOKEN:'b'.repeat(64),ASSETS:{fetch:async()=>new Response('private dashboard')}};
  const call=async(path,{body,cookie,token,origin='https://hearth.example',ip='1.2.3.4'}={})=>{const headers={'CF-Connecting-IP':ip};if(body!==undefined){headers['Content-Type']='application/json';if(origin)headers.Origin=origin;}if(cookie)headers.Cookie=cookie;if(token)headers.Authorization='Bearer '+token;return worker.fetch(new Request('https://hearth.example'+path,{method:body===undefined?'GET':'POST',headers,body:body===undefined?undefined:JSON.stringify(body)}),env);};
@@ -135,8 +135,8 @@ test('trip key is write-only, hashed, rotating and revocable; private location n
  assert.deepEqual(await (await call('/api/admin/tracking-token',{cookie})).json(),{configured:false});
  const {token}=await (await call('/api/admin/tracking-token',{cookie,body:{}})).json();assert.match(token,/^[a-f0-9]{64}$/);assert.notEqual(sqlite.prepare('SELECT token_hash FROM tracking_credentials').get().token_hash,token);
  assert.deepEqual(await (await call('/api/admin/tracking-token',{cookie})).json(),{configured:true});
- const payload={latitude:39.7,longitude:-104.9,etaMinutes:25};const update=await call('/api/trip/update',{token,origin:null,body:payload});assert.equal(update.status,200);const receipt=await update.json();assert.equal(receipt.expiresAt-receipt.updatedAt,85*60000);
- const trip=(await (await call('/api/trip',{token:frame.token})).json()).trip;assert.equal(trip.latitude,payload.latitude);assert.equal(trip.etaMinutes,25);
+ const payload={latitude:39.7,longitude:-104.9,etaMinutes:25};const update=await call('/api/trip/update',{token,origin:null,body:payload});assert.equal(update.status,200);const receipt=await update.json();assert.deepEqual(Object.keys(receipt).sort(),['ok','updatedAt']);
+ const trip=(await (await call('/api/trip',{token:frame.token})).json()).trip;assert.equal(trip.latitude,payload.latitude);assert.equal(trip.etaMinutes,25);assert.equal(trip.expiresAt-trip.updatedAt,85*60000);
  assert.deepEqual(await (await call('/api/state',{cookie})).json(),initial);
  for(const path of ['/api/trip','/api/state','/api/device','/api/admin/tracking-token'])assert.equal((await call(path,{token})).status,401,path);
  assert.equal((await call('/api/trip/update',{cookie,body:payload})).status,401);assert.equal((await call('/api/trip/update',{token:frame.token,body:payload})).status,401);
@@ -146,8 +146,8 @@ test('trip key is write-only, hashed, rotating and revocable; private location n
 test('trip role restrictions, owner CSRF, expiry, dismissal and bounded valid payloads',async()=>{
  const {call,owner,sqlite}=setup(),cookie=await owner();await call('/api/admin/seed',{cookie,body:{state:initial}});const frame=await (await call('/api/admin/devices',{cookie,body:{}})).json();const {token}=await (await call('/api/admin/tracking-token',{cookie,body:{}})).json();const payload={latitude:0,longitude:0};
  for(const change of [{latitude:91},{latitude:-91},{longitude:181},{latitude:'1'},{latitude:null},{etaMinutes:0},{etaMinutes:721},{etaMinutes:'30'},{etaMinutes:null}])assert.equal((await call('/api/trip/update',{token,body:{...payload,...change}})).status,400);
- const standard=await (await call('/api/trip/update',{token,body:payload})).json();assert.equal(standard.expiresAt-standard.updatedAt,120*60000);
- const capped=await (await call('/api/trip/update',{token,body:{...payload,etaMinutes:720}})).json();assert.equal(capped.expiresAt-capped.updatedAt,720*60000);
+ await call('/api/trip/update',{token,body:payload});const standard=(await (await call('/api/trip',{cookie})).json()).trip;assert.equal(standard.expiresAt-standard.updatedAt,120*60000);
+ await call('/api/trip/update',{token,body:{...payload,etaMinutes:720}});const capped=(await (await call('/api/trip',{cookie})).json()).trip;assert.equal(capped.expiresAt-capped.updatedAt,720*60000);
  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM trip_latest').get().n,1);sqlite.prepare('UPDATE trip_latest SET expires_at=0').run();assert.deepEqual(await (await call('/api/trip',{cookie})).json(),{trip:null});assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM trip_latest').get().n,0);
  assert.equal((await call('/api/admin/tracking-token',{cookie,body:{},origin:'https://evil.example'})).status,403);
  assert.equal((await call('/api/trip/dismiss',{token:frame.token,body:{}})).status,403);
@@ -156,4 +156,28 @@ test('trip role restrictions, owner CSRF, expiry, dismissal and bounded valid pa
 test('trip updates have their own sixty-per-window quota and rotating IPs cannot evade it',async()=>{
  const {call,owner}=setup(),cookie=await owner();const {token}=await (await call('/api/admin/tracking-token',{cookie,body:{}})).json();for(let i=0;i<60;i++)assert.equal((await call('/api/trip/update',{token,ip:'10.0.0.'+i,origin:null,body:{latitude:1,longitude:2}})).status,200);assert.equal((await call('/api/trip/update',{token,ip:'10.2.0.1',body:{latitude:1,longitude:2}})).status,429);
  assert.equal((await call('/api/auth/login',{body:{username:'owner',password:'a very long passphrase'}})).status,200);
+});
+test('explicit arrival needs configured private home, preserves tracking key and expires after fifteen minutes',async()=>{
+ const {call,owner,sqlite}=setup(),cookie=await owner();await call('/api/admin/seed',{cookie,body:{state:initial}});const {token}=await (await call('/api/admin/tracking-token',{cookie,body:{}})).json();
+ assert.deepEqual(await (await call('/api/admin/home-location',{cookie})).json(),{home:null});assert.equal((await call('/api/trip/arrive',{token,origin:null,body:{}})).status,409);
+ const home={latitude:39.7,longitude:-104.9};assert.deepEqual(await (await call('/api/admin/home-location',{cookie,body:home})).json(),{home});
+ const arrival=await call('/api/trip/arrive',{token,origin:null,body:{}});assert.equal(arrival.status,200);const receipt=await arrival.json();assert.deepEqual(Object.keys(receipt).sort(),['ok','updatedAt']);assert.equal(receipt.ok,true);
+ const trip=(await (await call('/api/trip',{cookie})).json()).trip;assert.equal(trip.status,'arrived');assert.deepEqual(trip.home,home);assert.equal(trip.latitude,home.latitude);assert.equal(trip.longitude,home.longitude);assert.equal(trip.etaMinutes,null);assert.equal(trip.expiresAt-trip.updatedAt,15*60000);
+ assert.deepEqual(await (await call('/api/state',{cookie})).json(),initial);assert.equal((await call('/api/admin/home-location',{token})).status,401);
+ sqlite.prepare('UPDATE trip_latest SET expires_at=0').run();assert.deepEqual(await (await call('/api/trip',{cookie})).json(),{trip:null});
+ assert.equal((await call('/api/trip/update',{token,body:{latitude:40,longitude:-104,etaMinutes:30}})).status,200);
+ await call('/api/admin/tracking-token',{cookie,body:{}});assert.equal((await call('/api/trip/arrive',{token,body:{}})).status,401);assert.deepEqual(await (await call('/api/trip',{cookie})).json(),{trip:null});assert.deepEqual(await (await call('/api/admin/home-location',{cookie})).json(),{home});
+});
+test('GPS proximity automatically marks arrival within 150m but keeps distant points en route',async()=>{
+ const {call,owner}=setup(),cookie=await owner();const {token}=await (await call('/api/admin/tracking-token',{cookie,body:{}})).json();const home={latitude:0,longitude:0};await call('/api/admin/home-location',{cookie,body:home});
+ let response=await (await call('/api/trip/update',{token,body:{latitude:0.001,longitude:0,etaMinutes:1}})).json();assert.deepEqual(Object.keys(response).sort(),['ok','updatedAt']);assert.equal(response.ok,true);let trip=(await (await call('/api/trip',{cookie})).json()).trip;assert.equal(trip.status,'arrived');assert.equal(trip.latitude,0);assert.equal(trip.etaMinutes,null);
+ response=await (await call('/api/trip/update',{token,body:{latitude:0.002,longitude:0,etaMinutes:5}})).json();assert.deepEqual(Object.keys(response).sort(),['ok','updatedAt']);assert.equal(response.ok,true);trip=(await (await call('/api/trip',{cookie})).json()).trip;assert.equal(trip.status,'en_route');assert.equal(trip.latitude,0.002);assert.equal(trip.etaMinutes,5);assert.deepEqual(trip.home,home);
+ await call('/api/admin/tracking-token/revoke',{cookie,body:{}});assert.equal((await call('/api/trip/arrive',{token,body:{}})).status,401);
+});
+test('home configuration and arrival reject wrong roles, CSRF and invalid coordinates',async()=>{
+ const {call,owner}=setup(),cookie=await owner();await call('/api/admin/seed',{cookie,body:{state:initial}});const frame=await (await call('/api/admin/devices',{cookie,body:{}})).json();
+ for(const data of [{latitude:91,longitude:0},{latitude:0,longitude:181},{latitude:'39',longitude:0},{latitude:null,longitude:0}])assert.equal((await call('/api/admin/home-location',{cookie,body:data})).status,400);
+ assert.equal((await call('/api/admin/home-location',{cookie,origin:'https://evil.example',body:{latitude:0,longitude:0}})).status,403);
+ assert.equal((await call('/api/trip/arrive',{cookie,body:{}})).status,401);assert.equal((await call('/api/trip/arrive',{token:frame.token,body:{}})).status,401);assert.equal((await call('/api/admin/home-location',{token:frame.token})).status,403);
+ for(const role of ['family','agent']){await call('/api/admin/users',{cookie,body:{username:role,password:'a role passphrase long',role}});const login=await call('/api/auth/login',{body:{username:role,password:'a role passphrase long'}}),roleCookie=login.headers.get('Set-Cookie').split(';')[0];assert.equal((await call('/api/admin/home-location',{cookie:roleCookie})).status,403);assert.equal((await call('/api/admin/home-location',{cookie:roleCookie,body:{latitude:0,longitude:0}})).status,403);assert.equal((await call('/api/trip/arrive',{cookie:roleCookie,body:{}})).status,401);}
 });

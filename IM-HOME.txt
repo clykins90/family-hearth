@@ -1,0 +1,25 @@
+HEARTH — I'M HOME SHORTCUT
+
+Your existing Shortcut sharing key also works for arrival. Do not create or replace the key just to make this second Shortcut.
+
+Fastest setup
+1. In Shortcuts, duplicate your existing heading-home Shortcut and rename the copy “I'm home”.
+2. Remove Ask for Input, Get Travel Time, Get Current Location, and the Latitude/Longitude actions from this copy. Keep Get Contents of URL and the success/failure check after it.
+3. In Get Contents of URL, use:
+   https://family-hearth.court-lykins.workers.dev/api/trip/arrive
+4. Keep Method POST and the same Authorization header, including “Bearer ” and your existing key.
+5. Set Request Body to JSON. Remove latitude, longitude and etaMinutes. Add one field:
+   Name: arrived
+   Type: Boolean
+   Value: true / Yes
+6. Keep Get Value for “ok” in Contents of URL. Keep just one If condition: Dictionary Value has any value. Inside If, Show Notification “Hearth says Dad is home”. Otherwise, Show Alert “Could not share”. Remove any duplicate or empty conditions.
+7. Run it once to test. It sends one arrival message and finishes; no polling or Wait action is needed.
+
+Make it automatic on arrival
+In Shortcuts > Automation > + > Arrive, choose your home location. Select Run Immediately, then choose/run the “I'm home” Shortcut. Allow any requested permissions during setup and test it on your phone. The location trigger decides when to run; Hearth displays the arrival message after that request reaches the internet.
+
+Hearth displays “Dad is home” for 15 minutes, or until a parent dismisses it. The home map marker stays at the saved private home position. A normal heading-home location update within 150 meters of that position also counts as arrival. GPS and arrival triggers have a margin of error, so this is household convenience, not exact proof of presence.
+
+If the response says “Invalid tracking key”, copy the Authorization value from your working heading-home Shortcut. If you previously replaced the key in Hearth Settings, both Shortcuts must use the replacement.
+
+Do not share a configured Shortcut publicly: it contains your private trip-sharing key. Your address and key are not included in this guide or the source repository.

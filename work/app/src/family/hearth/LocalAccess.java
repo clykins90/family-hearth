@@ -12,12 +12,14 @@ final class LocalAccess {
  static boolean navigationAllowed(String address,boolean mainFrame){
   try{java.net.URI uri=new java.net.URI(address);
    if(uri.getUserInfo()!=null)return false;
-   if("http".equals(uri.getScheme())&&"127.0.0.1".equals(uri.getHost())&&uri.getPort()==8765)return true;
-   return !mainFrame&&"https".equals(uri.getScheme())&&"www.openstreetmap.org".equals(uri.getHost())&&uri.getPort()==-1&&"/export/embed.html".equals(uri.getPath())&&uri.getFragment()==null;
+   return "http".equals(uri.getScheme())&&"127.0.0.1".equals(uri.getHost())&&uri.getPort()==8765;
   }catch(Exception e){return false;}
  }
+ static boolean validCoordinates(double latitude,double longitude){return Double.isFinite(latitude)&&latitude>=-90&&latitude<=90&&Double.isFinite(longitude)&&longitude>=-180&&longitude<=180;}
+ static boolean validTripStatus(String status){return "en_route".equals(status)||"arrived".equals(status);}
+ static boolean validArrival(String status,Double eta,long updated,long expires){return !"arrived".equals(status)||(eta==null&&expires>updated&&expires-updated<=900000L);}
  static boolean validTrip(double latitude,double longitude,Double eta,long updated,long expires,long now){
-  return Double.isFinite(latitude)&&latitude>=-90&&latitude<=90&&Double.isFinite(longitude)&&longitude>=-180&&longitude<=180
+  return validCoordinates(latitude,longitude)
    &&(eta==null||(Double.isFinite(eta)&&eta>=1&&eta<=720))
    &&updated>=now-43200000L&&updated<=now+60000L&&expires>now&&expires<=now+43200000L&&expires>updated&&expires-updated<=43200000L;
  }
