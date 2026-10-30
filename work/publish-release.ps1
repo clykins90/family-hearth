@@ -1,4 +1,4 @@
-param([string]$KnownGoodDirectory='', [int]$RecoveryVersion=0, [switch]$Bootstrap)
+param([string]$KnownGoodDirectory='', [int]$RecoveryVersion=0, [switch]$Bootstrap, [switch]$StageOnly)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 $node=$env:HEARTH_NODE
@@ -49,6 +49,7 @@ if($LASTEXITCODE -ne 0){throw 'Release signing failed'}
 Push-Location $root
 try { & $node "$PSScriptRoot\test-release.mjs"; if($LASTEXITCODE -ne 0){throw 'Release verification failed'} } finally {Pop-Location}
 & $node "$PSScriptRoot\cloud\build-ui.mjs"
+if($StageOnly){Write-Output 'Signed releases staged. Publish the private release inventory and push source for GitHub deployment.'; return}
 Push-Location "$PSScriptRoot\cloud"
 try {
  $env:XDG_CONFIG_HOME=Join-Path $PWD '.config'

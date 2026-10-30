@@ -71,6 +71,16 @@
       "name": "hearth-27.apk"
     },
     {
+      "size": 226741,
+      "sha256": "14a59ac6c329d783a393de67a66dcff0a8e3e7ac730c14a65b1023306516c92c",
+      "name": "hearth-28.apk"
+    },
+    {
+      "size": 226741,
+      "sha256": "f9759eef0f34989e02e5696cbf698367a529fb78eb6388ea2bb8daf168e06196",
+      "name": "hearth-29.apk"
+    },
+    {
       "size": 160696,
       "sha256": "bd14df5c718e6b9082fa2679bec2c10df099011a6618f58b15b1e399825927fa",
       "name": "hearth-4.apk"
@@ -96,10 +106,10 @@
       "name": "hearth-9.apk"
     },
     {
-      "size": 1061,
-      "sha256": "0ae919c3ef8211a6047c49d575db6b8fbe643b1e4dc5b68e5e12d55c132909d3",
+      "size": 1065,
+      "sha256": "4ed030835d769fa37bc4ae8bd684e09484bdecf41c590be28f292d99a3d657ec",
       "name": "latest.json"
     }
   ],
-  "tag": "frame-assets-26"
+  "tag": "frame-assets-28"
 }
