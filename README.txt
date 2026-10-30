@@ -17,7 +17,7 @@ Signing
 The original signing key is kept separately in work/private-signing/hearth.p12. Its random password is protected by Windows CurrentUser DPAPI in password.dpapi. These files are not in Git. Builds fail closed if the original key is unavailable. Back up/export the key through a secure offline process before replacing this PC; DPAPI credentials cannot simply be copied to another Windows account.
 
 Deployment
-Use Cloudflare Wrangler's normal login. The Worker uses DB and ASSETS bindings with run_worker_first:true. AUTH_PEPPER is a Worker secret; never rotate it without a password migration plan. Apply D1 migrations before deploying. Owner setup uses a one-time BOOTSTRAP_TOKEN, then can be disabled.
+Push to main to run GitHub Actions tests and deploy to Cloudflare automatically. See CI-CD.txt for credentials, signed frame asset preservation, and recovery. AUTH_PEPPER remains a Cloudflare Worker secret; never rotate it without a password migration plan. The existing owner account is retained. Commit and push every completed source change, then verify the Actions result.
 
 Releases
 Normal releases require a tested known-good source directory and a recovery version higher than the candidate. Run work/publish-release.ps1 -KnownGoodDirectory PATH -RecoveryVersion NUMBER. Reserve both version codes; all future releases must exceed both. The recovery package contains the known-good code, re-signed with a higher Android version to avoid unsupported downgrades. Only use -Bootstrap when deliberately provisioning the initial updater.
