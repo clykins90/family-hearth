@@ -1,0 +1,6 @@
+const fs=require('fs'),vm=require('vm'),assert=require('assert');
+let openModal=false,hasSlide=false,photoFiles=['example.jpg'],started=0;
+const ctx={console,Date,location:{hostname:'127.0.0.1'},document:{hidden:false,querySelector:s=>s==='#modal'?{open:openModal}:s==='.slideshow'&&hasSlide?{}:null},setInterval(){},clearInterval(){},api:async()=>photoFiles,photos:[],startSlides(auto){assert.equal(auto,true);started++;hasSlide=true;}};
+vm.createContext(ctx);vm.runInContext(fs.readFileSync('work/app/assets/family.js','utf8'),ctx);
+const run=s=>vm.runInContext(s,ctx);
+(async()=>{run('lastInteraction=Date.now()-119000');await run('maybeStartScreensaver()');assert.equal(started,0);run('lastInteraction=Date.now()-120001');await run('maybeStartScreensaver()');assert.equal(started,1);hasSlide=false;openModal=true;run('lastInteraction=Date.now()-180000;lastScreensaverAttempt=0');await run('maybeStartScreensaver()');assert.equal(started,1);openModal=false;photoFiles=[];await run('maybeStartScreensaver()');assert.equal(started,1);ctx.location.hostname='192.168.68.90';photoFiles=['x.jpg'];run('lastScreensaverAttempt=0');await run('maybeStartScreensaver()');assert.equal(started,1);console.log('PASS: two-minute threshold, modal protection, no empty slideshow, no automatic phone slideshow.');})().catch(e=>{console.error(e);process.exitCode=1;});

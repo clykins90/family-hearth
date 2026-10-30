@@ -1,0 +1,11 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "family-hearth",
+  "main": "worker/index.mjs",
+  "compatibility_date": "2026-10-29",
+  "account_id": "7597e7ad43f62f0f160770c1f389a668",
+  "workers_dev": true,
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
+  "d1_databases": [{ "binding": "DB", "database_name": "family-hearth", "database_id": "7d46719f-2ec4-4258-9533-6362c7f04c96", "migrations_dir": "migrations" }]
+}
+

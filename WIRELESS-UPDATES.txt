@@ -1,0 +1,20 @@
+HEARTH WIRELESS UPDATES
+
+On your phone, sign in as owner and open Settings > Check frame for updates. Hearth also checks automatically while connected. Family and Instinct accounts cannot publish or request software updates.
+
+The frame verifies the signed release description, APK certificate, package name, version, size and SHA-256 hash before installation. Each normal release also supplies a signed recovery build of the currently installed, tested code. Recovery uses a higher Android version number rather than an unsupported downgrade.
+
+Automatic recovery
+An independent helper starts a root-owned watchdog outside the app's process group. A new release must keep successfully rendering and loading state, with fresh health signals from the same process, for 45 seconds. If it cannot become healthy within about three minutes, the watchdog installs the pre-downloaded recovery build and restarts Hearth. Pending recovery resumes after reboot. Failed candidates are not repeatedly retried.
+
+This detects startup failures and crashes. It is not a universal undo for every logic bug, Android firmware problem or damaged storage. Family data and photos are retained; future data-format changes need compatible recovery code.
+
+Publishing
+Increase versionCode/versionName, retain a tested source snapshot of the installed release, then run work/publish-release.ps1 -KnownGoodDirectory PATH -RecoveryVersion NUMBER. The recovery number must exceed the candidate. Future releases must exceed both reserved numbers. The script signs and validates both APKs and the release metadata, then deploys through Cloudflare. Do not overwrite an existing release version.
+
+Signing material
+The original private key is outside the source repository in work/private-signing/hearth.p12. Its random password is protected with Windows CurrentUser DPAPI in password.dpapi. Build scripts fail if the key is unavailable. Do not commit these files. A separate encrypted portable/offline backup still needs to be made before this Windows profile or PC is replaced.
+
+The recovery helper is provisioned on this frame. USB remains a last-resort repair option. No open wireless ADB port or remote shell service is required. Cloudflare remains on its Free plan.
+
+Verified on the real frame: deliberately crashing candidate recovered automatically after a reboot; family state unchanged. Final healthy Hearth 1.6 (version 16) installed wirelessly, sustained health checks passed, watchdog reported installed and cleared its pending marker. Photo-only access tests passed again on the final release.

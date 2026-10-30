@@ -1,0 +1,26 @@
+HEARTH ONLINE
+
+Your family website:
+https://family-hearth.court-lykins.workers.dev
+
+First setup
+Choose your owner username and a passphrase of at least 14 characters on the private setup page opened on this PC. Do not share the owner password with Instinct. On your iPhone, open the family website in Safari, sign in, then use Share > Add to Home Screen.
+
+Family and Instinct accounts
+Open Settings > Family & Instinct access. Create a family account for Mom and select Family. Create another account named instinct and select Instinct / agent. Give each a separate strong passphrase. You can remove their access at any time from Settings.
+
+Instinct browser instructions
+Open https://family-hearth.court-lykins.workers.dev and sign in using the Instinct account. Use Shopping to add items or mark them bought, To-do for parent tasks, Chores for daily defaults or today-only changes, and School for Winslow's schedule. Confirm that the saved change appears before reporting completion. Do not change unrelated family information. If signed out, ask me to sign you in again.
+
+The Instinct account can edit shared family information but cannot manage accounts, connect calendars, disconnect frames, or lock the frame.
+
+From your phone
+Parents contains remote touch lock/unlock, kudos, notes, and home layout editing. Calendar connection is in the owner's Settings. Lists and notes sync to the frame roughly every 10 seconds. The frame needs internet access. If offline it displays its cached dashboard and blocks edits until reconnected.
+
+Photos remain on the frame. Open Settings on the frame for the new photo-upload-only home Wi-Fi link/QR. That link cannot open the dashboard or browse existing photos. Old broad-access local links are retired. Internet photo uploads are not implemented. The two-minute screensaver starts only when there are photos to display.
+
+Verified live
+Password login, protected data, updates in both directions, and remote touch lock. Test data and temporary test account removed; frame unlocked afterward.
+
+Location tracking is not included in this deployment yet.
+Cloudflare dashboard verified: Free is the Current plan, at $0.

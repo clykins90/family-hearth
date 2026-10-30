@@ -1,0 +1,36 @@
+HEARTH SECURITY REVIEW — 29 OCTOBER 2026
+
+Scope: focused source review, automated authorization and input-validation tests, and live checks on this family's rooted Frameo frame. This is not an independent penetration test or a guarantee against every failure.
+
+Access model
+The Cloudflare account controls the hosted service. The GitHub repository is private source storage. Neither a family login nor the Instinct account grants software-publishing access. Publishing Android updates requires the original private signing key plus deployment access. The public certificate travels with the app and is safe to share. The private key is not stored on the frame or in GitHub.
+
+Changes made
+- Replaced the broad LAN management link with a separate photo-upload-only link. It cannot list/read/delete existing photos, read family state/calendar, change chores or lock, or request updates. Existing broad LAN tokens were rotated and retired. Full native management is restricted to the frame's own loopback connection.
+- Uploads validate origin, file type, decoded image size and library limits; accepted images are re-encoded.
+- Added native state validation to reject unsafe identifiers, child names, numeric fields and malformed collections before rendering or saving.
+- Added normalized account-level login throttling alongside IP throttling, bounded expired-session cleanup, and browser security headers.
+- Removed the production bootstrap secret after owner creation.
+- Moved the existing signing key to a password-protected PKCS12 file with a random password protected by Windows CurrentUser DPAPI; restricted folder access and removed the old keystore and hardcoded build password. The signing identity is unchanged.
+- Encrypted local setup/pairing records and excluded all credentials, private keys, calendars, family state and photos from source delivery.
+- Added signed known-good recovery packages, an independent recovery helper, sustained health checks, durable update phases and reboot resumption. See the wireless update guide for final device-test results.
+
+Verification completed
+20 cloud/backend/UI tests passed. Local dashboard, layout, daily reset, screensaver and upload-page tests passed. Native authorization and hostile-state policy tests passed. A live valid JPEG upload succeeded; attempts to use either LAN token for family state, device controls, calendar, existing photos or updates were denied. Cross-origin upload was denied. The temporary test photo was removed.
+
+Remaining limitations
+- The frame runs rooted Android 10 with permissive SELinux and unrestricted su. An untrusted installed app or a person with privileged device access can defeat application-level protection. Do not treat this hardware as a hardened security appliance.
+- The photo-upload link uses HTTP on the home network. Its limited upload token is not protected from someone observing that network. This link is for trusted home Wi-Fi, not internet port forwarding. Remote/cloud photo uploads are not implemented.
+- Password hashing currently uses PBKDF2-SHA256 with 100,000 iterations plus a server-side pepper and rate limits. This is a deliberate constraint in the current Worker implementation and below current OWASP PBKDF2 guidance; it is a hardening item, not a claim of best-in-class password storage.
+- Browser policy is compatible with existing inline scripts/handlers; strict script-only CSP would require a UI refactor. Input validation and escaping are tested, but do not replace a broader future audit.
+- The signing key has NO independent portable/offline backup yet. DPAPI depends on this Windows user/profile. Losing that profile and its key material can prevent future signed updates. Make a separately encrypted offline backup before replacing or resetting this PC.
+- Recovery checks successful startup/rendering and state loading, not every possible logic bug. It cannot fix damaged storage, Android firmware or incompatible data migrations. The update publisher must supply the correct tested known-good source.
+- GitHub source backup does not back up photos, family database data or signing credentials. No scheduled independent family-data backup has been configured.
+
+Production signing reference: https://developer.android.com/studio/publish/app-signing
+
+Password storage reference: https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html
+
+Live recovery result: a deliberately crashing update was installed, the frame was rebooted during its health-check window, and the independent helper resumed automatically. The verified known-good package was installed without intervention. Family state matched the pre-test backup exactly.
+
+Final verification: healthy Hearth 1.6 (version 16) installed over OTA, passed the sustained-health window and cleared the recovery marker. Live photo-scope tests passed again on the final release.

@@ -1,0 +1,132 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import worker from '../worker/index.mjs';
+
+function setup(){
+ const sqlite=new DatabaseSync(':memory:');for(const file of ['0001.sql','0002.sql','0003.sql'])sqlite.exec(readFileSync(new URL('../migrations/'+file,import.meta.url),'utf8'));
+ const prepare=sql=>({bind(...args){return {async first(){return sqlite.prepare(sql).get(...args)||null;},async all(){return {results:sqlite.prepare(sql).all(...args)};},async run(){return {meta:{changes:sqlite.prepare(sql).run(...args).changes}};}};}});
+ const env={DB:{prepare,async batch(statements){sqlite.exec('BEGIN');try{const results=[];for(const s of statements)results.push(await s.run());sqlite.exec('COMMIT');return results;}catch(e){sqlite.exec('ROLLBACK');throw e;}}},AUTH_PEPPER:'a'.repeat(64),BOOTSTRAP_TOKEN:'b'.repeat(64),ASSETS:{fetch:async()=>new Response('private dashboard')}};
+ const call=async(path,{body,cookie,token,origin='https://hearth.example',ip='1.2.3.4'}={})=>{const headers={'CF-Connecting-IP':ip};if(body!==undefined){headers['Content-Type']='application/json';if(origin)headers.Origin=origin;}if(cookie)headers.Cookie=cookie;if(token)headers.Authorization='Bearer '+token;return worker.fetch(new Request('https://hearth.example'+path,{method:body===undefined?'GET':'POST',headers,body:body===undefined?undefined:JSON.stringify(body)}),env);};
+ const owner=async()=>{const r=await call('/api/auth/bootstrap',{body:{token:env.BOOTSTRAP_TOKEN,username:'owner',password:'a very long passphrase'}});assert.equal(r.status,200);return r.headers.get('Set-Cookie').split(';')[0];};
+ return {env,call,owner,sqlite};
+}
+const initial={version:5,children:['Winslow','Darby'],tasks:[],lessons:[],checks:{},unknownMetadata:{preserve:true}};
+test('one-time owner setup, secure cookie, CSRF, password login and logout',async()=>{
+ const {call,owner}=setup();assert.equal((await call('/api/auth/status')).status,200);assert.equal((await call('/api/state')).status,401);
+ assert.equal((await call('/api/auth/bootstrap',{body:{},origin:'https://evil.example'})).status,403);
+ const cookie=await owner();assert.equal((await call('/api/auth/bootstrap',{body:{}})).status,409);
+ assert.equal((await call('/api/auth/me',{cookie})).status,200);
+ const login=await call('/api/auth/login',{body:{username:'owner',password:'a very long passphrase'}});assert.equal(login.status,200);assert.match(login.headers.get('Set-Cookie'),/HttpOnly; Secure; SameSite=Strict/);
+ assert.equal((await call('/api/auth/login',{body:{username:'owner',password:'incorrect'}})).status,401);
+ assert.equal((await call('/api/screen-lock',{cookie,body:{locked:true},origin:null})).status,403);
+ assert.equal((await call('/api/auth/logout',{cookie,body:{}})).status,200);assert.equal((await call('/api/auth/me',{cookie})).status,401);
+});
+test('unseeded is explicit, seed once, state CAS and unknown metadata survives',async()=>{
+ const {call,owner}=setup(),cookie=await owner();assert.equal((await call('/api/state',{cookie})).status,503);
+ assert.equal((await call('/api/admin/devices',{cookie,body:{}})).status,503);
+ assert.equal((await call('/api/admin/seed',{cookie,body:{state:initial}})).status,200);
+ assert.equal((await call('/api/admin/seed',{cookie,body:{state:initial}})).status,409);
+ const updated=await call('/api/state',{cookie,body:{...initial,tasks:[{id:'a',title:'Brush teeth'}]}});assert.equal(updated.status,200);const data=await updated.json();assert.equal(data.version,6);assert.deepEqual(data.unknownMetadata,initial.unknownMetadata);
+ assert.equal((await call('/api/state',{cookie,body:initial})).status,409);
+ assert.equal((await (await call('/api/state',{cookie})).json()).tasks.length,1);
+});
+test('agent cannot manage users, keys, calendar or screen lock and revocation invalidates existing sessions',async()=>{
+ const {call,owner,sqlite}=setup(),cookie=await owner();const created=await call('/api/admin/users',{cookie,body:{username:'instinct',password:'different long passphrase',role:'agent'}});assert.equal(created.status,201);const agent=await created.json();
+ const login=await call('/api/auth/login',{body:{username:'instinct',password:'different long passphrase'}});const agentCookie=login.headers.get('Set-Cookie').split(';')[0];
+ for(const [path,body] of [['/api/admin/users',undefined],['/api/admin/devices',{}],['/api/calendar-setting',{url:''}],['/api/screen-lock',{locked:true}]])assert.equal((await call(path,{cookie:agentCookie,body})).status,403,path);
+ await call('/api/admin/seed',{cookie,body:{state:initial}});assert.equal((await call('/api/state',{cookie:agentCookie,body:initial})).status,200);
+ assert.equal((await call('/api/admin/users/'+agent.id+'/revoke',{cookie,body:{}})).status,200);assert.equal((await call('/api/auth/me',{cookie:agentCookie})).status,401);
+ assert.equal((await call('/api/auth/login',{body:{username:'instinct',password:'different long passphrase'}})).status,401);
+ const rows=sqlite.prepare('SELECT * FROM users').all();assert.notEqual(rows[0].password_hash,rows[1].password_hash);assert.notEqual(rows[0].salt,rows[1].salt);
+});
+test('paired device scope, lock visibility and revocation',async()=>{
+ const {call,owner,sqlite}=setup(),cookie=await owner();await call('/api/admin/seed',{cookie,body:{state:initial}});const pair=await (await call('/api/admin/devices',{cookie,body:{name:'Frame'}})).json();
+ assert.notEqual(sqlite.prepare('SELECT token_hash FROM devices').get().token_hash,pair.token);
+ assert.equal((await call('/api/state',{token:pair.token})).status,200);assert.equal((await call('/api/state',{token:pair.token,body:initial,origin:null})).status,200);
+ assert.equal((await call('/api/admin/users',{token:pair.token})).status,403);
+ assert.equal((await call('/api/screen-lock',{token:pair.token,body:{locked:false}})).status,403);
+ await call('/api/screen-lock',{cookie,body:{locked:true}});assert.equal((await (await call('/api/device',{token:pair.token})).json()).screenLocked,true);
+ await call('/api/admin/devices/'+pair.id+'/revoke',{cookie,body:{}});assert.equal((await call('/api/state',{token:pair.token})).status,401);
+});
+test('expired session and login throttle; private assets cannot leak',async()=>{
+ const {call,owner,sqlite}=setup(),cookie=await owner();sqlite.prepare('UPDATE sessions SET expires_at=0').run();assert.equal((await call('/api/auth/me',{cookie})).status,401);
+ assert.equal((await call('/')).status,302);assert.equal((await call('/app.js')).status,302);assert.equal((await call('/login.html')).status,200);
+ for(let i=0;i<12;i++)assert.equal((await call('/api/auth/login',{body:{username:'owner',password:'wrong'}})).status,401);
+ assert.equal((await call('/api/auth/login',{body:{username:'owner',password:'wrong'}})).status,429);
+});
+test('calendar URL rejects credentials, redirects origins, query tricks and non-HTTPS',async()=>{
+ const {call,owner}=setup(),cookie=await owner();for(const url of ['http://calendar.google.com/calendar/ical/a.ics','https://calendar.google.com.evil.test/calendar/ical/a.ics','https://user@calendar.google.com/calendar/ical/a.ics','https://calendar.google.com/calendar/ical/a.ics?x=y','https://127.0.0.1/calendar/ical/a.ics'])assert.equal((await call('/api/calendar-setting',{cookie,body:{url}})).status,400,url);
+ assert.equal((await call('/api/calendar-setting',{cookie,body:{url:'https://calendar.google.com/calendar/ical/example/private-token/basic.ics'}})).status,200);
+ assert.equal((await (await call('/api/device',{cookie})).json()).calendarConnected,true);
+});
+test('hostile authenticated state cannot inject rendered IDs, child names or lesson attributes',async()=>{
+ const {call,owner}=setup(),cookie=await owner();await call('/api/admin/seed',{cookie,body:{state:initial}});
+ const hostile=[
+  {...initial,tasks:[{id:"x');alert(1);//",title:'Chore'}]},
+  {...initial,children:['<img src=x onerror=alert(1)>']},
+  {...initial,lessons:[{id:'lesson',time:'09:00',minutes:'<img src=x>',days:[1]}]},
+  {...initial,lessons:[{id:'lesson',time:'09:00" autofocus onfocus="alert(1)',minutes:30,days:[1]}]},
+  {...initial,notes:[{id:'note',text:{broken:true}}]},
+  {...initial,shopping:'not a list'},
+  {...initial,choreOverrides:{'2026-10-29/a':{id:"x');alert(1);//"}}},
+  {...initial,tasks:[{id:'same'},{id:'same'}]},
+  JSON.parse(JSON.stringify(initial).replace('"checks":{}','"checks":{},"__proto__":{"admin":true}')),
+  {...initial,version:Number.MAX_SAFE_INTEGER},
+  {...initial,notes:Array.from({length:101},(_,i)=>({id:'n'+i,text:'x'}))}
+ ];
+ for(const state of hostile)assert.equal((await call('/api/state',{cookie,body:state})).status,400,JSON.stringify(state).slice(0,150));
+ assert.equal((await (await call('/api/state',{cookie})).json()).version,initial.version);
+ const valid={...initial,notes:[{id:'note-1',text:'<ordinary free text remains safely escaped by UI>',color:'cream'}],homeLayout:[{id:'note-note-1',x:0,y:0,w:4,h:4}]};assert.equal((await call('/api/state',{cookie,body:valid})).status,200);
+});
+test('oversized payload is rejected without replacing existing data',async()=>{
+ const {call,owner}=setup(),cookie=await owner();await call('/api/admin/seed',{cookie,body:{state:initial}});
+ assert.equal((await call('/api/state',{cookie,body:{...initial,metadata:'x'.repeat(1024*1024)}})).status,413);
+ assert.equal((await (await call('/api/state',{cookie})).json()).version,initial.version);
+});
+test('OTA manifest and package scope, missing releases and revocation',async()=>{
+ const {call,owner,env}=setup(),cookie=await owner();await call('/api/admin/seed',{cookie,body:{state:initial}});const frame=await (await call('/api/admin/devices',{cookie,body:{}})).json();
+ const manifest={payload:'signed-base64-payload',signature:'signed-base64-signature'};const paths=[];
+ env.ASSETS.fetch=async request=>{const path=new URL(request.url).pathname;paths.push(path);return path==='/releases/latest.json'?new Response(JSON.stringify(manifest)):new Response(new Uint8Array([80,75,3,4]),{headers:{'Content-Type':'application/vnd.android.package-archive'}});};
+ assert.equal((await call('/api/updates/latest')).status,401);
+ assert.deepEqual(await (await call('/api/updates/latest',{token:frame.token})).json(),manifest);assert.equal(paths[0],'/releases/latest.json');
+ assert.equal((await call('/api/updates/latest',{cookie})).status,200);
+ assert.equal((await call('/releases/hearth-8.apk',{token:frame.token})).status,200);
+ for(const path of ['/releases/hearth-0.apk','/releases/hearth-01.apk','/releases/other.apk','/releases/latest.json','/releases/hearth-8.apk?key=test'])assert.equal((await call(path,{token:frame.token})).status,403,path);
+ assert.equal((await call('/releases/hearth-8.apk')).status,401);assert.equal((await call('/releases/hearth-8.apk',{cookie})).status,403);
+ assert.equal((await call('/%72eleases/hearth-8.apk',{cookie})).status,400);
+ env.ASSETS.fetch=async()=>new Response('not found',{status:404});assert.equal((await call('/api/updates/latest',{token:frame.token})).status,404);
+ env.ASSETS.fetch=async()=>new Response('<html>SPA fallback</html>',{headers:{'Content-Type':'text/html'}});assert.equal((await call('/api/updates/latest',{token:frame.token})).status,404);assert.equal((await call('/releases/hearth-8.apk',{token:frame.token})).status,404);
+ await call('/api/admin/devices/'+frame.id+'/revoke',{cookie,body:{}});assert.equal((await call('/api/updates/latest',{token:frame.token})).status,401);
+});
+test('OTA reports are bounded, device-only and cannot impersonate another device; check is owner-only monotonic',async()=>{
+ const {call,owner,env}=setup(),cookie=await owner();await call('/api/admin/seed',{cookie,body:{state:initial}});const one=await (await call('/api/admin/devices',{cookie,body:{name:'One'}})).json(),two=await (await call('/api/admin/devices',{cookie,body:{name:'Two'}})).json();
+ const report={versionCode:8,status:'up_to_date',error:''};assert.equal((await call('/api/updates/report',{cookie,body:report})).status,403);
+ assert.equal((await call('/api/updates/report',{token:one.token,origin:null,body:{...report,id:two.id}})).status,200);
+ const rows=await (await call('/api/admin/devices',{cookie})).json();assert.equal(rows.find(r=>r.id===one.id).currentVersion,8);assert.equal(rows.find(r=>r.id===one.id).updateStatus,'up_to_date');assert.equal(rows.find(r=>r.id===two.id).currentVersion,null);
+ for(const change of [{versionCode:0},{versionCode:1.5},{status:'<script>'},{error:'x'.repeat(501)}])assert.equal((await call('/api/updates/report',{token:one.token,body:{...report,...change}})).status,400);
+ assert.equal((await call('/api/admin/updates/check',{token:one.token,body:{}})).status,403);
+ for(const role of ['family','agent']){await call('/api/admin/users',{cookie,body:{username:role,password:'a role passphrase long',role}});const login=await call('/api/auth/login',{body:{username:role,password:'a role passphrase long'}});const roleCookie=login.headers.get('Set-Cookie').split(';')[0];assert.equal((await call('/api/admin/updates/check',{cookie:roleCookie,body:{}})).status,403);assert.equal((await call('/api/updates/report',{cookie:roleCookie,body:report})).status,403);if(role==='agent')assert.equal((await call('/api/updates/latest',{cookie:roleCookie})).status,403);}
+ const first=await (await call('/api/admin/updates/check',{cookie,body:{}})).json(),second=await (await call('/api/admin/updates/check',{cookie,body:{}})).json();assert.ok(second.updateRequestedAt>first.updateRequestedAt);assert.equal((await (await call('/api/device',{token:one.token})).json()).updateRequestedAt,second.updateRequestedAt);
+ assert.equal((await call('/api/device',{token:one.token,body:{}})).status,403);assert.equal((await call('/api/updates/report',{token:one.token})).status,403);
+});
+test('normalized account throttle stops rotating IPs and does not allocate buckets for malformed usernames',async()=>{
+ const {call,owner,sqlite}=setup();await owner();for(let i=0;i<20;i++)assert.equal((await call('/api/auth/login',{ip:'10.0.0.'+i,body:{username:i%2?' OWNER ':'owner',password:'wrong'}})).status,401);
+ assert.equal((await call('/api/auth/login',{ip:'10.1.0.1',body:{username:'owner',password:'a very long passphrase'}})).status,429);
+ const before=sqlite.prepare('SELECT COUNT(*) AS n FROM login_limits').get().n;
+ assert.equal((await call('/api/auth/login',{ip:'10.1.0.1',body:{username:'x'.repeat(10000),password:'wrong'}})).status,401);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM login_limits').get().n,before);
+});
+test('authentication cleanup removes only bounded expired rows and preserves active sessions/limits',async()=>{
+ const {call,owner,sqlite}=setup(),cookie=await owner();const userId=sqlite.prepare('SELECT id FROM users').get().id;
+ for(let i=0;i<30;i++){sqlite.prepare('INSERT INTO sessions(hash,user_id,expires_at) VALUES (?,?,0)').run('expired'+i,userId);sqlite.prepare('INSERT INTO login_limits(key,attempts,reset_at) VALUES (?,1,0)').run('expired'+i);}
+ const response=await call('/api/auth/login',{body:{username:'owner',password:'wrong'}});assert.equal(response.status,401);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM sessions WHERE expires_at=0').get().n,5);assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM login_limits WHERE reset_at=0').get().n,5);
+ assert.equal((await call('/api/auth/me',{cookie})).status,200);
+ await call('/api/auth/login',{body:{username:'owner',password:'wrong'}});assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM sessions WHERE expires_at=0').get().n,0);assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM login_limits WHERE reset_at=0').get().n,0);
+ assert.equal(sqlite.prepare('SELECT MAX(attempts) AS n FROM login_limits').get().n,2);
+});
+test('modest CSP and browser permission restrictions cover pages and API errors',async()=>{
+ const {call}=setup();for(const path of ['/login.html','/api/state']){const response=await call(path);assert.equal(response.headers.get('Content-Security-Policy'),"base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'");assert.equal(response.headers.get('Permissions-Policy'),'geolocation=(), camera=(), microphone=()');}
+});
