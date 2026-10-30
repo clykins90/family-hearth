@@ -23,7 +23,7 @@ function illustratedTripMarker(home,arrived){
  return element;
 }
 function updateTripMap(widget,trip){
- if(tripMapVectorFailed||typeof maplibregl==='undefined'||!maplibregl.supported()){updateFallbackTripMap(widget,trip);return;}
+ if(tripMapVectorFailed||typeof maplibregl==='undefined'){updateFallbackTripMap(widget,trip);return;}
  const element=widget.querySelector('.trip-map');if(!element){destroyTripMap();return;}if(tripMapElement!==element)destroyTripMap();
  try{
   if(!tripMapInstance){
