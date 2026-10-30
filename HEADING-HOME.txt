@@ -1,0 +1,34 @@
+HEARTH — DAD IS ON THE WAY
+
+This Shortcut shares a single location and your estimate each time you run it. It works over cellular data or any internet connection. It does not continuously track your iPhone while locked.
+
+1. In Safari on your iPhone, open https://family-hearth.court-lykins.workers.dev and sign in as the owner.
+2. Open Settings > “I’m on my way” and choose Create Shortcut key. Keep this page open while you configure the Shortcut. This key can only send trip updates; it cannot read your family information.
+3. Open Apple Shortcuts, create a shortcut, and name it “I’m on my way”. Add these actions in order:
+   - Ask for Input: choose Number; prompt “How many minutes until you’re home?”
+   - Get Current Location.
+   - Get Details of Locations: choose Latitude. Select the Current Location result as its input.
+   - Get Details of Locations: choose Longitude. Again select Current Location as its input, not the preceding Latitude number.
+   - Get Contents of URL: paste the Shortcut address from Hearth Settings. Set Method to POST.
+4. Expand Get Contents of URL. Under Headers, add Authorization. Paste the complete authorization value from Hearth, including “Bearer ” and the key.
+5. Set Request Body to JSON. Add these fields, each with type Number. Choose the earlier action's result as a variable rather than typing its name:
+   latitude = Latitude
+   longitude = Longitude
+   etaMinutes = Provided Input (the answer to the first question)
+6. For confirmation, add Get Dictionary Value, choose the key “ok” from the Get Contents of URL result. Add If for that value: when true, Show Notification “Shared with the family”; otherwise Show Alert “Could not share. Check your connection and Shortcut settings.”
+7. Run it while parked. Allow location and website access when iOS asks. Enter your minutes away. The family map should appear within roughly 20 seconds while the frame is online.
+8. Open the Shortcut's Details and choose Add to Home Screen. You can also invoke it by its name with Siri.
+
+On the family dashboard
+The map shows your last shared position, how old it is, and an arrival estimate based on the minutes you entered. It does not use traffic data or pretend an old pin is live. After the estimate passes, it asks for an update rather than assuming arrival.
+Run the Shortcut again to replace the position and estimate. Parents can dismiss the trip using its map card. Sharing expires at the estimate plus one hour, capped at twelve hours; without an estimate, it expires after two hours. The automatic photo screensaver pauses while a trip is active. A manually opened slideshow stays under your control.
+
+Privacy and access
+The cloud holds only the latest trip record, separate from family lists; the frame caches it in memory. Instinct cannot read it. OpenStreetMap receives the displayed map area to draw the map; it does not receive your Hearth credentials. Its free map service is best-effort and needs internet access.
+Turn off sharing in Settings to revoke the Shortcut key and clear the trip. Replacing the key also stops the previous Shortcut. Keep the key private; anyone holding it could send a false trip update, though they cannot read family data with it. Do not share/export a configured Shortcut publicly.
+
+This PC cannot install the Shortcut into your iPhone directly. The Hearth connection and setup page are provided; the actions above must be added in your iPhone's Shortcuts app and tested there.
+
+Apple references
+https://support.apple.com/guide/shortcuts/request-your-first-api-apd58d46713f/ios
+https://support.apple.com/guide/shortcuts/add-a-shortcut-to-the-home-screen-apd735880972/ios

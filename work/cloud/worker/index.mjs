@@ -66,6 +66,16 @@ async function releaseAsset(request,env,path,manifest=false){
 async function route(request,env){const url=new URL(request.url),path=url.pathname,method=request.method;
  if(path.includes('%'))fail(400,'Encoded route paths are not supported');
  if(!['GET','POST'].includes(method))fail(405,'Method not allowed');
+ // This credential is accepted on this one endpoint only. Cookies and paired-frame
+ // tokens never authorize phone location uploads.
+ if(path==='/api/trip/update'&&method==='POST'){
+  const authorization=request.headers.get('Authorization')||'';if(!/^Bearer [a-f0-9]{64}$/.test(authorization))fail(401,'Invalid tracking key');const hash=await digest(authorization.slice(7));const key=await query(env,'SELECT token_hash FROM tracking_credentials WHERE id=1').first();if(!key||!equal(hash,key.token_hash))fail(401,'Invalid tracking key');
+  await throttle(env,'tracking:'+hash,60);const data=await body(request);if(!data||typeof data!=='object'||Array.isArray(data)||!Number.isFinite(data.latitude)||Math.abs(data.latitude)>90||!Number.isFinite(data.longitude)||Math.abs(data.longitude)>180||(data.etaMinutes!==undefined&&(!Number.isFinite(data.etaMinutes)||data.etaMinutes<1||data.etaMinutes>720)))fail(400,'Enter valid coordinates and optional ETA from 1 to 720 minutes');
+  const updatedAt=Date.now(),etaMinutes=data.etaMinutes??null,expiresAt=updatedAt+Math.min(720,etaMinutes===null?120:etaMinutes+60)*60000;
+  // Recheck the key in the write itself, so a concurrent rotation/revocation cannot
+  // restore a location after the parent has cleared it.
+  const result=await query(env,'INSERT INTO trip_latest(id,latitude,longitude,eta_minutes,updated_at,expires_at) SELECT 1,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM tracking_credentials WHERE id=1 AND token_hash=?) ON CONFLICT(id) DO UPDATE SET latitude=excluded.latitude,longitude=excluded.longitude,eta_minutes=excluded.eta_minutes,updated_at=excluded.updated_at,expires_at=excluded.expires_at',data.latitude,data.longitude,etaMinutes,updatedAt,expiresAt,hash).run();if(!result.meta.changes)fail(401,'Invalid tracking key');return json({ok:true,updatedAt,expiresAt});
+ }
  if(path==='/api/auth/status'&&method==='GET')return json({initialized:!!await query(env,'SELECT id FROM users WHERE role=\'admin\'').first()});
  const user=await authenticate(request,env);
  if(method==='POST'&&user?.role!=='device')origin(request);
@@ -79,7 +89,11 @@ async function route(request,env){const url=new URL(request.url),path=url.pathna
  if(path.startsWith('/api/')&&!user)fail(401,'Sign in required');
  if(path==='/api/auth/me'&&method==='GET')return json(user);
  const releasePath=/^\/releases\/hearth-[1-9][0-9]{0,9}\.apk$/.test(path);
- if(user?.role==='device'&&!((path==='/api/state'&&['GET','POST'].includes(method))||(['/api/device','/api/calendar','/api/updates/latest'].includes(path)&&method==='GET')||(path==='/api/updates/report'&&method==='POST')||(releasePath&&method==='GET'&&!url.search)))fail(403,'This frame key cannot access that feature');
+ if(user?.role==='device'&&!((path==='/api/state'&&['GET','POST'].includes(method))||(['/api/device','/api/calendar','/api/updates/latest','/api/trip'].includes(path)&&method==='GET')||(path==='/api/updates/report'&&method==='POST')||(releasePath&&method==='GET'&&!url.search)))fail(403,'This frame key cannot access that feature');
+ if(path==='/api/trip'&&method==='GET'){if(!['admin','family','device'].includes(user.role))fail(403,'Parent or frame access required');const row=await query(env,'SELECT latitude,longitude,eta_minutes AS etaMinutes,updated_at AS updatedAt,expires_at AS expiresAt FROM trip_latest WHERE id=1').first();if(row&&row.expiresAt<=Date.now()){await query(env,'DELETE FROM trip_latest WHERE id=1 AND expires_at<=?',Date.now()).run();return json({trip:null});}return json({trip:row||null});}
+ if(path==='/api/trip/dismiss'&&method==='POST'){parent(user);await query(env,'DELETE FROM trip_latest WHERE id=1').run();return json({trip:null});}
+ if(path==='/api/admin/tracking-token'){admin(user);if(method==='GET')return json({configured:!!await query(env,'SELECT id FROM tracking_credentials WHERE id=1').first()});const token=random();await env.DB.batch([query(env,'INSERT INTO tracking_credentials(id,token_hash,created_at) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET token_hash=excluded.token_hash,created_at=excluded.created_at',await digest(token),Date.now()),query(env,'DELETE FROM trip_latest WHERE id=1')]);return json({token});}
+ if(path==='/api/admin/tracking-token/revoke'&&method==='POST'){admin(user);await env.DB.batch([query(env,'DELETE FROM tracking_credentials WHERE id=1'),query(env,'DELETE FROM trip_latest WHERE id=1')]);return json({configured:false,trip:null});}
  if(path.startsWith('/releases/')){if(!user)fail(401,'Sign in required');if(user.role!=='device'||!releasePath||method!=='GET'||url.search)fail(403,'Only a paired frame can download this release');return releaseAsset(request,env,path);}
  if(path==='/api/updates/latest'&&method==='GET'){if(!['device','admin','family'].includes(user.role))fail(403,'Parent or frame access required');return releaseAsset(request,env,'/releases/latest.json',true);}
  if(path==='/api/updates/report'&&method==='POST'){if(user.role!=='device')fail(403,'Only a paired frame can report updates');const data=await body(request);if(!Number.isInteger(data.versionCode)||data.versionCode<1||data.versionCode>2147483647||!['idle','checking','available','downloading','installing','installed','failed','up_to_date'].includes(data.status)|| (data.error!==undefined&&(typeof data.error!=='string'||data.error.length>500)))fail(400,'Invalid update report');const reportedAt=Date.now();await query(env,'UPDATE devices SET current_version=?,update_status=?,update_error=?,update_reported_at=? WHERE id=? AND revoked=0',data.versionCode,data.status,data.error||'',reportedAt,user.id).run();return json({ok:true,updateReportedAt:reportedAt});}

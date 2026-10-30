@@ -9,12 +9,12 @@ for(const name of await readdir(source)) if(!localOnly.has(name))await copyFile(
 let app=await readFile(path.join(source,'app.js'),'utf8');
 app=app.replace(/^let token=.*$/m,"let token='';");
 app=app.replace("...(location.hostname==='127.0.0.1'?[]:[['parents','♡','Parents']])", "['parents','♡','Parents']");
-app=app.replace(/^async function api\(.*$/m,`async function api(path,body,raw=false){const r=await fetch(path,{method:body===undefined?'GET':'POST',credentials:'same-origin',headers:body===undefined?{}:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});if(r.status===401){location.replace('/login.html');throw Error('Please sign in again.');}if(!r.ok){let message;try{message=(await r.json()).error;}catch{}throw Error(message||'Unable to save. Please try again.');}return raw?r.text():r.json();}`);
+app=app.replace(/^async function api\(.*$/m,`async function api(path,body,raw=false){const r=await fetch(path,{method:body===undefined?'GET':'POST',credentials:'same-origin',headers:body===undefined?{}:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});if(r.status===401){location.replace('/login.html');const error=Error('Please sign in again.');error.status=401;throw error;}if(!r.ok){let message;try{message=(await r.json()).error;}catch{}const error=Error(message||'Unable to save. Please try again.');error.status=r.status;throw error;}return raw?r.text():r.json();}`);
 app=app.replace('Frame connection lost. Check that you are on the same Wi-Fi.','Connection lost. Check your internet connection and try again.');
 app=app.replace(/;init\(\);\s*$/, ';');
 await writeFile(path.join(out,'app.js'),app);
 let html=await readFile(path.join(source,'index.html'),'utf8');
-html=html.replace('</head>','<link rel="stylesheet" href="/cloud.css"></head>').replace('</body>','<script src="/cloud.js"></script></body>');
+html=html.replace('</head>','<link rel="stylesheet" href="/cloud.css"></head>').replace('</body>','<script src="/cloud.js"></script><script src="/trip-settings.js"></script></body>');
 await writeFile(path.join(out,'index.html'),html);
 for(const name of await readdir(path.join(root,'ui'))) await copyFile(path.join(root,'ui',name),path.join(out,name));
 console.log('Cloud interface staged in work/cloud/public');

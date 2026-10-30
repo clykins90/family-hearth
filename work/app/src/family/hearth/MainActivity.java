@@ -33,7 +33,11 @@ public class MainActivity extends Activity {
   if(token==null||photoToken==null||!getPreferences(0).getBoolean("photoScopeV1",false)){token=UUID.randomUUID().toString();photoToken=UUID.randomUUID().toString();getPreferences(0).edit().putString("token",token).putString("photoToken",photoToken).putBoolean("photoScopeV1",true).commit();}
   try {server=new Server();server.start(15000,false);}catch(Exception e){android.widget.TextView t=new android.widget.TextView(this);t.setText("Could not start Family Hearth. Restart the frame. "+e);setContentView(t);return;}
   web=new WebView(this);web.getSettings().setJavaScriptEnabled(true);web.getSettings().setDomStorageEnabled(true);web.getSettings().setAllowFileAccess(false);
-  web.setWebViewClient(new WebViewClient(){public boolean shouldOverrideUrlLoading(WebView v,String url){return !url.startsWith("http://127.0.0.1:8765/");}public void onPageFinished(WebView v,String url){applyLockIndicator();applyCloudIndicator();}});
+  web.setWebViewClient(new WebViewClient(){
+   public boolean shouldOverrideUrlLoading(WebView v,String url){return !LocalAccess.navigationAllowed(url,true);}
+   public boolean shouldOverrideUrlLoading(WebView v,android.webkit.WebResourceRequest request){return !LocalAccess.navigationAllowed(request.getUrl().toString(),request.isForMainFrame());}
+   public void onPageFinished(WebView v,String url){applyLockIndicator();applyCloudIndicator();}
+  });
   web.setWebChromeClient(new android.webkit.WebChromeClient(){
    public boolean onShowFileChooser(WebView v,android.webkit.ValueCallback<android.net.Uri[]> callback,FileChooserParams params){
     if(fileCallback!=null)fileCallback.onReceiveValue(null);fileCallback=callback;
@@ -60,6 +64,9 @@ public class MainActivity extends Activity {
   volatile String cloudUrl="",cloudToken="",cloudError="";
   volatile boolean cloudOnline=false,cloudCalendarConnected=false,closed=false;
   volatile long cloudLastSync=0;
+  final Object tripLock=new Object();
+  TripSnapshot latestTrip;
+  final class TripSnapshot {final JSONObject value;final long expires,deadline;TripSnapshot(JSONObject value,long expires,long deadline){this.value=value;this.expires=expires;this.deadline=deadline;}}
   final Object cloudLock=new Object();
   final ScheduledExecutorService poller=Executors.newSingleThreadScheduledExecutor();
   final OtaUpdater ota;
@@ -74,7 +81,7 @@ public class MainActivity extends Activity {
    ota=new OtaUpdater(MainActivity.this,new OtaUpdater.Connection(){public String origin(){return cloudUrl;}public String token(){return cloudToken;}});
    poller.scheduleWithFixedDelay(()->pollCloud(),1,10,TimeUnit.SECONDS);
   }
-  public void stop(){closed=true;poller.shutdownNow();ota.close();super.stop();}
+  public void stop(){closed=true;poller.shutdownNow();clearTrip();ota.close();super.stop();}
   boolean cloudConfigured(){return !cloudUrl.isEmpty()&&!cloudToken.isEmpty();}
   boolean loopback(IHTTPSession req){return "127.0.0.1".equals(req.getRemoteIpAddress())||"::1".equals(req.getRemoteIpAddress());}
   String validatedCloudOrigin(String raw)throws Exception{
@@ -98,7 +105,35 @@ public class MainActivity extends Activity {
    if(!next.has("version")||next.getLong("version")<0||!(next.opt("tasks") instanceof JSONArray)||!(next.opt("children") instanceof JSONArray))throw new IOException("Online state is not initialized");
    return next;
   }
-  void markCloudFailure(int code){cloudOnline=false;cloudError=(code==401||code==403)?"Online access needs to be reconnected.":code==503?"The online service is unavailable or has not been initialized.":"The online service is unavailable. Showing saved data.";if(!closed)runOnUiThread(()->applyCloudIndicator());}
+  void markCloudFailure(int code){if(code==401||code==403)clearTrip();cloudOnline=false;cloudError=(code==401||code==403)?"Online access needs to be reconnected.":code==503?"The online service is unavailable or has not been initialized.":"The online service is unavailable. Showing saved data.";if(!closed)runOnUiThread(()->applyCloudIndicator());}
+  void clearTrip(){synchronized(tripLock){latestTrip=null;}}
+  JSONObject tripResponse()throws Exception{synchronized(tripLock){
+   if(!cloudConfigured()||(latestTrip!=null&&(System.currentTimeMillis()>=latestTrip.expires||android.os.SystemClock.elapsedRealtime()>=latestTrip.deadline)))latestTrip=null;
+   return new JSONObject().put("trip",latestTrip==null?JSONObject.NULL:latestTrip.value);
+  }}
+  double tripNumber(Object value)throws Exception{if(!(value instanceof Number))throw new IOException("Invalid trip number");double number=((Number)value).doubleValue();if(!Double.isFinite(number))throw new IOException("Invalid trip number");return number;}
+  long tripTimestamp(Object value)throws Exception{double number=tripNumber(value);if(number<0||number>9007199254740991L||Math.floor(number)!=number)throw new IOException("Invalid trip timestamp");return (long)number;}
+  void acceptTrip(String body)throws Exception{
+   if(body.length()>4096)throw new IOException("Trip response too large");
+   JSONObject response=new JSONObject(body);Object value=response.get("trip");
+   if(value==JSONObject.NULL){clearTrip();return;}
+   if(!(value instanceof JSONObject))throw new IOException("Invalid trip");
+   JSONObject data=(JSONObject)value;
+   double latitude=tripNumber(data.get("latitude")),longitude=tripNumber(data.get("longitude"));
+   Object etaValue=data.get("etaMinutes");Double eta=etaValue==JSONObject.NULL?null:tripNumber(etaValue);
+   long updated=tripTimestamp(data.get("updatedAt")),expires=tripTimestamp(data.get("expiresAt")),now=System.currentTimeMillis();
+   if(!LocalAccess.validTrip(latitude,longitude,eta,updated,expires,now))throw new IOException("Invalid or expired trip");
+   JSONObject sanitized=new JSONObject().put("latitude",latitude).put("longitude",longitude).put("etaMinutes",eta==null?JSONObject.NULL:eta).put("updatedAt",updated).put("expiresAt",expires);
+   synchronized(tripLock){latestTrip=new TripSnapshot(sanitized,expires,android.os.SystemClock.elapsedRealtime()+(expires-now));}
+  }
+  boolean pollTrip(){
+   try{CloudResult result=cloudCall(cloudUrl,cloudToken,"/api/trip",null);
+    if(result.code==401||result.code==403){markCloudFailure(result.code);return false;}
+    if(result.code==404){clearTrip();return true;}
+    if(result.code==200){try{acceptTrip(result.text);}catch(Exception invalid){clearTrip();}}
+   }catch(Exception offline){/* The last snapshot remains only until its original expiry. */}
+   return true;
+  }
   void cacheCloudState(JSONObject next)throws Exception{synchronized(this){if(next.getLong("version")!=state.optLong("version",-1)||!next.toString().equals(state.toString()))save(next);}}
   void applyCloudDevice(JSONObject info){
    ota.requested(info.optLong("updateRequestedAt",0));
@@ -109,6 +144,7 @@ public class MainActivity extends Activity {
    if(closed||!cloudConfigured())return;
    synchronized(cloudLock){
     if(closed||!cloudConfigured())return;
+    if(!pollTrip())return;
     try{
      CloudResult result=cloudCall(cloudUrl,cloudToken,"/api/state",null);if(result.code!=200){markCloudFailure(result.code);return;}
      cacheCloudState(validCloudState(result));
@@ -134,7 +170,7 @@ public class MainActivity extends Activity {
    if(!loopback(req))return error(Response.Status.FORBIDDEN,"Pairing must be performed directly on the frame.");
    JSONObject config=new JSONObject(payload);
    synchronized(cloudLock){
-    if(config.optBoolean("disconnect",false)){if(!getPreferences(0).edit().remove("cloudUrl").remove("cloudToken").commit())return error(Response.Status.INTERNAL_ERROR,"Could not save the connection change.");cloudUrl="";cloudToken="";cloudOnline=false;cloudError="";cloudCalendarConnected=false;cloudLastSync=0;cache="";cacheAt=0;runOnUiThread(()->applyCloudIndicator());return json(new JSONObject().put("connected",false));}
+    if(config.optBoolean("disconnect",false)){if(!getPreferences(0).edit().remove("cloudUrl").remove("cloudToken").commit())return error(Response.Status.INTERNAL_ERROR,"Could not save the connection change.");clearTrip();cloudUrl="";cloudToken="";cloudOnline=false;cloudError="";cloudCalendarConnected=false;cloudLastSync=0;cache="";cacheAt=0;runOnUiThread(()->applyCloudIndicator());return json(new JSONObject().put("connected",false));}
     final String origin;try{origin=validatedCloudOrigin(config.getString("url"));}catch(Exception e){return error(Response.Status.BAD_REQUEST,"Use the exact HTTPS workers.dev site origin, with no path or query.");}
     String access=config.getString("token");if(access.length()<24||access.length()>2048||access.matches(".*\\s.*"))return error(Response.Status.BAD_REQUEST,"A valid device pairing token is required.");
     CloudResult result=cloudCall(origin,access,"/api/state",null);if(result.code!=200)return error(Response.Status.CONFLICT,"Pairing failed. Seed the online service from the frame and create a device token first.");
@@ -142,7 +178,7 @@ public class MainActivity extends Activity {
     CloudResult deviceResult=cloudCall(origin,access,"/api/device",null);if(deviceResult.code!=200)return error(Response.Status.CONFLICT,"The device token cannot read this site's frame settings.");
     JSONObject deviceInfo=new JSONObject(deviceResult.text),previous=state;cacheCloudState(next);
     if(!getPreferences(0).edit().putString("cloudUrl",origin).putString("cloudToken",access).commit()){synchronized(this){save(previous);}return error(Response.Status.INTERNAL_ERROR,"Pairing settings could not be saved. Try again.");}
-    cloudUrl=origin;cloudToken=access;cloudOnline=true;cloudError="";cloudLastSync=System.currentTimeMillis();cache="";cacheAt=0;applyCloudDevice(deviceInfo);runOnUiThread(()->applyCloudIndicator());return json(new JSONObject().put("connected",true).put("url",origin));
+    clearTrip();cloudUrl=origin;cloudToken=access;cloudOnline=true;cloudError="";cloudLastSync=System.currentTimeMillis();cache="";cacheAt=0;applyCloudDevice(deviceInfo);runOnUiThread(()->applyCloudIndicator());return json(new JSONObject().put("connected",true).put("url",origin));
    }
   }
   Response json(Object o){Response r=newFixedLengthResponse(Response.Status.OK,"application/json",o.toString());r.addHeader("Cache-Control","no-store");return r;}
@@ -170,7 +206,7 @@ public class MainActivity extends Activity {
    if(path.equals("/upload")||path.equals("/upload/")||path.equals("/upload.html"))return asset("upload.html");
    if(path.equals("/upload.js")||path.equals("/upload.css"))return asset(path.substring(1));
    if(!local&&path.equals("/"))return asset("upload.html");
-   if(path.equals("/")||path.equals("/app.js")||path.equals("/style.css")||path.equals("/kids.css")||path.equals("/family.css")||path.equals("/family.js")||path.equals("/layout.js")||path.equals("/layout.css")||path.equals("/ical.js")||path.equals("/qr.js")){
+   if(path.equals("/")||path.equals("/app.js")||path.equals("/style.css")||path.equals("/kids.css")||path.equals("/family.css")||path.equals("/family.js")||path.equals("/trip.js")||path.equals("/trip.css")||path.equals("/layout.js")||path.equals("/layout.css")||path.equals("/ical.js")||path.equals("/qr.js")){
     if(!local)return error(Response.Status.FORBIDDEN,"This home-network link only uploads photos. Use your online Hearth page for family controls.");
     String name=path.equals("/")?"index.html":path.substring(1);
     return asset(name);
@@ -180,6 +216,7 @@ public class MainActivity extends Activity {
    boolean uploader=LocalAccess.photoUpload(auth,photoToken,path,req.getMethod().name());
    if(!admin&&!uploader)return error(Response.Status.UNAUTHORIZED,"Open the photo-upload link from the frame's Settings screen. Family controls are available on your online Hearth page.");
    if(uploader&&!LocalAccess.uploadOrigin(req.getHeaders().get("origin"),req.getHeaders().get("host")))return error(Response.Status.FORBIDDEN,"Open the upload page directly from the frame's private photo link.");
+   if(path.equals("/api/trip")){if(!admin||!local)return error(Response.Status.FORBIDDEN,"Trip viewing is available only on this frame.");if(req.getMethod()!=Method.GET)return error(Response.Status.METHOD_NOT_ALLOWED,"Trip updates must be sent to your online Hearth service.");return json(tripResponse());}
    Map<String,String> body=new HashMap<>();
    if(req.getMethod()==Method.POST){String len=req.getHeaders().get("content-length");if(len==null||Long.parseLong(len)<0||Long.parseLong(len)>8100000)return error(Response.Status.BAD_REQUEST,"Upload too large");if(uploader&&!"application/json".equals(req.getHeaders().get("content-type")))return error(Response.Status.BAD_REQUEST,"JSON upload required.");req.parseBody(body);}
    if(path.equals("/api/photo-info")&&req.getMethod()==Method.GET)return json(new JSONObject().put("uploadOnly",true).put("maxImageBytes",6000000));

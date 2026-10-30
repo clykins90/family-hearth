@@ -22,5 +22,5 @@ Photos remain on the frame. Open Settings on the frame for the new photo-upload-
 Verified live
 Password login, protected data, updates in both directions, and remote touch lock. Test data and temporary test account removed; frame unlocked afterward.
 
-Location tracking is not included in this deployment yet.
+Heading home: owner Settings > I'm on my way contains the iPhone Shortcut setup. Each run sends one location snapshot and a manually entered arrival estimate. Parents see the map and can dismiss it; Instinct cannot access it. This is not continuous background tracking. See Hearth-heading-home-shortcut.txt.
 Cloudflare dashboard verified: Free is the Current plan, at $0.

@@ -34,3 +34,7 @@ Password storage reference: https://cheatsheetseries.owasp.org/cheatsheets/Passw
 Live recovery result: a deliberately crashing update was installed, the frame was rebooted during its health-check window, and the independent helper resumed automatically. The verified known-good package was installed without intervention. Family state matched the pre-test backup exactly.
 
 Final verification: healthy Hearth 1.6 (version 16) installed over OTA, passed the sustained-health window and cleared the recovery marker. Live photo-scope tests passed again on the final release.
+
+Heading home addition
+Trip locations use a separate latest-record table and a dedicated write-only Shortcut credential. The server stores only its hash. Owner rotation/revocation clears the trip; agent and upload-only LAN credentials cannot read it. Native snapshots are memory-only and expire even offline. The map uses an isolated OpenStreetMap embed with a fixed origin, numeric coordinates and no Hearth credential in its URL. OpenStreetMap receives the displayed area. This is a location snapshot per Shortcut run, not continuous phone tracking; ETA is the number of minutes the parent enters.
+Review fixed a late key-creation response after leaving Settings and a screensaver/photo-fetch race. Automated backend/UI/native policy checks and live cloud-to-frame location/access tests passed. A temporary public Denver station test location and its credential were removed after verification. The iPhone Shortcut itself still requires setup and its first run on the user's phone.

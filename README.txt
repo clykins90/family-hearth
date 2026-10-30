@@ -26,7 +26,7 @@ Recovery limits
 The watchdog requires a fresh successful app/render/state heartbeat sustained for 45 seconds. After 180 seconds without health it installs the verified recovery package. A separate guardian resumes pending work after reboot. It protects startup/crash recovery, not arbitrary application correctness or physical storage/firmware damage. It preserves family data; compatibility of data formats remains a release responsibility.
 
 Tests
-node --test work/cloud/tests/backend.test.mjs work/cloud/tests/ui.test.mjs work/cloud/tests/updates-ui.test.mjs
+node --test work/cloud/tests/backend.test.mjs work/cloud/tests/ui.test.mjs work/cloud/tests/updates-ui.test.mjs work/cloud/tests/trip-ui.test.mjs
 node work/test.cjs
 node work/test-layout.cjs
 node work/test-screensaver.cjs
@@ -34,3 +34,5 @@ node work/test-local-upload.cjs
 Native policy tests need JDK only. Live frame tests require an authorized USB-forward or equivalent local diagnostic connection; they are not CI tests.
 
 See SECURITY-REVIEW.txt for scope, findings, and residual risks.
+
+Heading home: see HEADING-HOME.txt. The owner creates a dedicated write-only Shortcut key from Settings; no credentials are included in this repository. Live trip testing requires an empty tracking-key slot and never replaces an owner's existing key.
