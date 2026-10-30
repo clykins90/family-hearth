@@ -1,0 +1,21 @@
+Hearth automatic cloud deployment
+
+Push to main -> dashboard/cloud/native policy tests -> locked tooling install -> restore and verify signed frame files -> D1 migrations -> Cloudflare deployment -> public login and private API smoke checks.
+Pull requests run tests only. Deployment jobs are serialized and cannot cancel one another halfway through a migration. Actions are pinned to reviewed commit IDs. The workflow's GitHub token is read-only.
+
+One-time connection
+Create a Cloudflare API token scoped to the account containing family-hearth. Required account permissions: Workers Scripts Edit and D1 Edit; Account Settings Read may be needed for Wrangler account discovery. No zone, DNS, billing, or user-management permissions are needed for this workers.dev deployment. Store it in the private GitHub repository's Actions secret CLOUDFLARE_API_TOKEN, never in source or chat. Run the workflow from the Actions page after adding it.
+https://github.com/clykins90/family-hearth/settings/secrets/actions/new
+https://dash.cloudflare.com/profile/api-tokens
+
+Android releases
+Cloud CI preserves the existing signed APKs; it does not hold the Android private signing key. The asset inventory pins a private GitHub release and every file's hash/size. The public certificate verifies the signed manifest, candidate and recovery package. Missing or changed artifacts fail deployment. When publishing another frame version, upload a NEW release with all retained APKs and the new signed latest.json, then update work/ci/frame-assets.json and commit/push. Do not overwrite existing releases.
+
+Recovery
+If tests or asset validation fail, production is unchanged. If deploy or smoke checks fail, inspect Actions before retrying. Revert a bad cloud source commit and push, or use Cloudflare's deployment rollback for urgent recovery. Database migrations are not automatically reversed; use additive, backward-compatible migrations. Frame automatic rollback remains separate.
+
+Costs
+This uses standard Linux GitHub-hosted runners and the existing Cloudflare plan. Usage counts against account allowances; it is not unlimited free compute. Keep Actions paid usage disabled/budget at zero if strict zero spending is required. No paid plan is required by this configuration.
+
+References
+https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/

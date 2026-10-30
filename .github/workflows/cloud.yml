@@ -1,0 +1,77 @@
+name: Test and deploy Hearth
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: hearth-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Cloud and dashboard checks
+        run: |
+          node work/cloud/build-ui.mjs
+          node --test work/cloud/tests/*.test.mjs
+          node work/test.cjs
+          node work/test-layout.cjs
+          node work/test-screensaver.cjs
+          node work/test-local-upload.cjs
+          node work/test-parent-todos.cjs
+          node work/cloud/build-ui.mjs
+      - name: Native policy checks
+        run: |
+          mkdir -p work/tests/classes
+          javac -d work/tests/classes work/app/src/family/hearth/{LocalAccess,StatePolicy}.java work/tests/{LocalAccess,StatePolicy,TripPolicy}Test.java
+          for test in LocalAccess StatePolicy TripPolicy; do java -cp work/tests/classes family.hearth.${test}Test; done
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: '10.20.0'
+      - name: Install locked deployment tools
+        run: pnpm --dir work/cloud install --frozen-lockfile
+      - name: Build web interface and restore verified frame releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node work/cloud/build-ui.mjs
+          node work/ci/restore-frame-assets.mjs
+      - name: Check deployment credential
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then echo 'Add the CLOUDFLARE_API_TOKEN repository secret to enable deployment.'; exit 1; fi
+      - name: Apply migrations and deploy
+        working-directory: work/cloud
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 7597e7ad43f62f0f160770c1f389a668
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          pnpm exec wrangler d1 migrations apply family-hearth --remote
+          pnpm exec wrangler deploy
+      - name: Check public login and private API
+        run: node work/ci/smoke.mjs
