@@ -15,6 +15,7 @@ final class StatePolicy {
   for(String f:new String[]{"date","due","expires"})if(item.containsKey(f))require(date(item.get(f)));
   for(String f:new String[]{"done","hidden"})if(item.containsKey(f))require(item.get(f) instanceof Boolean);
   for(String f:new String[]{"x","y","w","h","createdAt"})if(item.containsKey(f))require(number(item.get(f))&&Math.abs(((Number)item.get(f)).doubleValue())<=1e15);
+  if(item.containsKey("completedAt"))require(integer(item.get("completedAt"))&&((Number)item.get("completedAt")).doubleValue()>0&&((Number)item.get("completedAt")).doubleValue()<=1e15);
  }
  static void validate(Map<?,?> state){
   inspect(state,0,new int[]{0});Object version=state.get("version");require(integer(version)&&((Number)version).doubleValue()>=0&&((Number)version).doubleValue()<9007199254740991d);
