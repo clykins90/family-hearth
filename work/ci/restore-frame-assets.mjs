@@ -1,4 +1,4 @@
-import {readFile, mkdir, writeFile} from 'node:fs/promises';
+import {readFile, readdir, mkdir} from 'node:fs/promises';
 import {createHash, X509Certificate, verify} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
@@ -6,6 +6,7 @@ const inventory=JSON.parse((await readFile('work/ci/frame-assets.json','utf8')).
 assert(/^frame-assets-\d+$/.test(inventory.tag));
 await mkdir('work/cloud/public/releases',{recursive:true});
 execFileSync('gh',['release','download',inventory.tag,'--repo','clykins90/family-hearth','--dir','work/cloud/public/releases','--clobber'],{stdio:'inherit'});
+assert.deepEqual((await readdir('work/cloud/public/releases')).sort(),inventory.files.map(f=>f.name).sort(),'Unexpected release files');
 for(const file of inventory.files){
   assert(/^(latest\.json|hearth-\d+\.apk)$/.test(file.name));
   const bytes=await readFile('work/cloud/public/releases/'+file.name);
