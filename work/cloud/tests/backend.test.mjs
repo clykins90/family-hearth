@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import worker from '../worker/index.mjs';
+import ICAL from '../../app/assets/ical.js';
 
 function setup(){
  const sqlite=new DatabaseSync(':memory:');for(const file of ['0001.sql','0002.sql','0003.sql','0004.sql','0005.sql'])sqlite.exec(readFileSync(new URL('../migrations/'+file,import.meta.url),'utf8'));
@@ -77,6 +78,63 @@ test('calendar fetch uses Workers-compatible redirect blocking, caches events an
  const rejected=await call('/api/calendar',{cookie});assert.equal(rejected.status,502);assert.equal(requests,2);
  assert.equal(sqlite.prepare("SELECT value FROM settings WHERE key='calendarCache'").get().value,ics);
  assert.equal((await rejected.json()).error,'Google Calendar is unavailable');
+});
+test('adding calendars preserves legacy Family, exposes no feed secrets, and removes only the selected calendar',async()=>{
+ const {call,owner,sqlite}=setup(),cookie=await owner();
+ const family='https://calendar.google.com/calendar/ical/family/private-family/basic.ics',personal='https://calendar.google.com/calendar/ical/personal/private-personal/basic.ics';
+ sqlite.prepare('INSERT INTO settings(key,value) VALUES (?,?)').run('calendarURL',family);
+ let device=await (await call('/api/device',{cookie})).json();assert.deepEqual(device.calendars,[{id:'legacy',name:'Family'}]);
+ const added=await call('/api/calendar-setting',{cookie,body:{action:'add',url:personal,name:'Court'}});assert.equal(added.status,200);
+ const result=await added.json();assert.equal(result.calendars.length,2);assert.equal(result.calendars[0].name,'Family');assert.equal(result.calendars[1].name,'Court');assert.match(result.calendars[1].id,/^[a-f0-9]{64}$/);
+ device=await (await call('/api/device',{cookie})).json();assert.equal(device.calendarConnected,true);assert.deepEqual(device.calendars,result.calendars);assert.ok(!JSON.stringify(device).includes('private-'));
+ assert.equal(sqlite.prepare("SELECT value FROM settings WHERE key='calendarURL'").get().value,family);
+ assert.equal((await call('/api/calendar-setting',{cookie,body:{action:'add',url:personal,name:'Personal'}})).status,200);
+ assert.equal((await (await call('/api/device',{cookie})).json()).calendars.length,2);
+ assert.equal((await call('/api/calendar-setting',{cookie,body:{action:'remove',id:'unknown'}})).status,404);
+ await call('/api/calendar-setting',{cookie,body:{action:'remove',id:'legacy'}});
+ device=await (await call('/api/device',{cookie})).json();assert.deepEqual(device.calendars,[{id:result.calendars[1].id,name:'Personal'}]);
+ assert.equal(sqlite.prepare("SELECT value FROM settings WHERE key='calendarURL'").get().value,personal);
+ await call('/api/calendar-setting',{cookie,body:{action:'remove',id:result.calendars[1].id}});
+ assert.equal((await (await call('/api/device',{cookie})).json()).calendarConnected,false);assert.equal((await call('/api/calendar',{cookie})).status,404);
+});
+test('multiple calendars merge timezones, recurring masters, exceptions, alarms and duplicate invitations',async(t)=>{
+ const {call,owner,sqlite}=setup(),cookie=await owner();
+ const urls=['family','personal'].map(id=>'https://calendar.google.com/calendar/ical/'+id+'/private-example/basic.ics');
+ for(let i=0;i<urls.length;i++)await call('/api/calendar-setting',{cookie,body:{action:'add',url:urls[i],name:['Family','Court'][i]}});
+ const timezone='BEGIN:VTIMEZONE\r\nTZID:America/Denver\r\nBEGIN:STANDARD\r\nDTSTART:19701101T020000\r\nTZOFFSETFROM:-0600\r\nTZOFFSETTO:-0700\r\nEND:STANDARD\r\nEND:VTIMEZONE';
+ const master='BEGIN:VEVENT\r\nUID:shared\r\nDTSTART;TZID=America/Denver:20261101T120000\r\nDTEND;TZID=America/Denver:20261101T130000\r\nRRULE:FREQ=WEEKLY;COUNT=3\r\nSUMMARY:Family \r\n dinner\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\nEND:VEVENT';
+ const exception='BEGIN:VEVENT\r\nUID:shared\r\nRECURRENCE-ID;TZID=America/Denver:20261108T120000\r\nDTSTART;TZID=America/Denver:20261108T140000\r\nSUMMARY:Later dinner\r\nEND:VEVENT';
+ const personal='BEGIN:VEVENT\r\nUID:personal\r\nDTSTART:20261102T120000Z\r\nSUMMARY:Appointment\r\nEND:VEVENT';
+ const wrap=parts=>'BEGIN:VCALENDAR\r\nVERSION:2.0\r\n'+parts.join('\r\n')+'\r\nEND:VCALENDAR\r\n';
+ let requests=0;t.mock.method(globalThis,'fetch',async url=>{requests++;return new Response(url===urls[0]?wrap([timezone,master,exception]):wrap([timezone,master,exception,personal]));});
+ const response=await call('/api/calendar',{cookie});assert.equal(response.status,200);const merged=await response.text();
+ assert.equal((merged.match(/BEGIN:VCALENDAR/g)||[]).length,1);assert.equal((merged.match(/BEGIN:VTIMEZONE/g)||[]).length,1);assert.equal((merged.match(/BEGIN:VEVENT/g)||[]).length,3);assert.equal((merged.match(/BEGIN:VALARM/g)||[]).length,1);
+ assert.ok(merged.includes('SUMMARY:Family dinner'));assert.ok(merged.includes('RECURRENCE-ID;TZID=America/Denver:20261108T120000'));assert.ok(merged.includes('SUMMARY:Appointment'));assert.equal(requests,2);
+ const parsed=new ICAL.Component(ICAL.parse(merged));assert.equal(parsed.getAllSubcomponents('vevent').length,3);assert.equal(parsed.getAllSubcomponents('vtimezone').length,1);
+ const recurring=new ICAL.Event(parsed.getAllSubcomponents('vevent')[0]);recurring.relateException(new ICAL.Event(parsed.getAllSubcomponents('vevent')[1]));
+ const iterator=recurring.iterator();iterator.next();const second=iterator.next();assert.equal(recurring.getOccurrenceDetails(second).item.summary,'Later dinner');
+ assert.equal(await (await call('/api/calendar',{cookie})).text(),merged);assert.equal(requests,2);
+ const id=(await (await call('/api/device',{cookie})).json()).calendars[1].id;await call('/api/calendar-setting',{cookie,body:{action:'remove',id}});
+ assert.equal(sqlite.prepare("SELECT value FROM settings WHERE key='calendarCache'").get(),undefined);
+ const after=await (await call('/api/calendar',{cookie})).text();assert.ok(!after.includes('Appointment'));assert.equal(requests,3);
+});
+test('calendar additions are bounded, URL-validated and name-validated without altering existing sources',async()=>{
+ const {call,owner}=setup(),cookie=await owner();
+ const url=i=>'https://calendar.google.com/calendar/ical/'+i+'/private-example/basic.ics';
+ for(let i=0;i<5;i++)assert.equal((await call('/api/calendar-setting',{cookie,body:{action:'add',url:url(i),name:'Calendar '+i}})).status,200);
+ for(const body of [{action:'add',url:url(5)},{action:'add',url:'https://evil.example/feed.ics'},{action:'add',url:url(0),name:''},{action:'add',url:url(0),name:123},{action:'add',url:url(0),name:'x'.repeat(81)},{action:'unknown'}])assert.equal((await call('/api/calendar-setting',{cookie,body})).status,400);
+ assert.equal((await (await call('/api/device',{cookie})).json()).calendars.length,5);
+ await call('/api/calendar-setting',{cookie,body:{url:url(9),name:'Replacement'}});assert.equal((await (await call('/api/device',{cookie})).json()).calendars.length,1);
+ await call('/api/calendar-setting',{cookie,body:{url:''}});assert.equal((await (await call('/api/device',{cookie})).json()).calendarConnected,false);
+});
+test('invalid and oversized calendar feeds never replace a cached calendar',async(t)=>{
+ const {call,owner,sqlite}=setup(),cookie=await owner();await call('/api/calendar-setting',{cookie,body:{url:'https://calendar.google.com/calendar/ical/example/private-token/basic.ics'}});
+ let text='BEGIN:VCALENDAR\r\nEND:VCALENDAR';t.mock.method(globalThis,'fetch',async()=>new Response(text));
+ assert.equal((await call('/api/calendar',{cookie})).status,200);
+ for(const invalid of ['<html>Login</html>','BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nEND:VCALENDAR','x'.repeat(1024*1024+1)]){
+  sqlite.prepare("UPDATE settings SET value='0' WHERE key='calendarFetched'").run();text=invalid;assert.equal((await call('/api/calendar',{cookie})).status,502);
+  assert.equal(sqlite.prepare("SELECT value FROM settings WHERE key='calendarCache'").get().value,'BEGIN:VCALENDAR\r\nEND:VCALENDAR');
+ }
 });
 test('hostile authenticated state cannot inject rendered IDs, child names or lesson attributes',async()=>{
  const {call,owner}=setup(),cookie=await owner();await call('/api/admin/seed',{cookie,body:{state:initial}});

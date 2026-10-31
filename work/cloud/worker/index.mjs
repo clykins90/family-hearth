@@ -59,6 +59,58 @@ async function getState(env){const row=await query(env,'SELECT data FROM state W
 async function setting(env,key){return (await query(env,'SELECT value FROM settings WHERE key=?',key).first())?.value;}
 async function setSetting(env,key,value){await query(env,'INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',key,value).run();}
 function calendarURL(value){let url;try{url=new URL(value);}catch{fail(400,'Enter a Google Calendar iCal HTTPS address');}if(url.protocol!=='https:'||url.hostname!=='calendar.google.com'||url.port||url.username||url.password||!url.pathname.startsWith('/calendar/ical/')||!url.pathname.endsWith('.ics')||url.search||url.hash)fail(400,'Only Google Calendar iCal HTTPS addresses are supported');return url.href;}
+async function calendarSources(env){
+ const stored=await setting(env,'calendarSources');
+ if(stored!==undefined&&stored!==null)return JSON.parse(stored);
+ const url=await setting(env,'calendarURL');return url?[{id:'legacy',name:'Family',url}]:[];
+}
+const calendarSummary=sources=>sources.map(({id,name})=>({id,name}));
+function calendarName(value){if(value===undefined)return 'Calendar';if(typeof value!=='string'||!value.trim()||value.trim().length>80)fail(400,'Use a calendar name of 1-80 characters');return value.trim();}
+async function saveCalendarSources(env,sources){
+ await env.DB.batch([
+  query(env,'INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value','calendarSources',JSON.stringify(sources)),
+  query(env,'INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value','calendarURL',sources[0]?.url||''),
+  query(env,"DELETE FROM settings WHERE key IN ('calendarCache','calendarFetched','calendarCacheConfig')")
+ ]);
+}
+// Keep complete components (including recurrence exceptions and nested alarms),
+// while producing one VCALENDAR that older frame versions can already read.
+function calendarComponents(text){
+ const lines=text.replace(/\r?\n[ \t]/g,'').split(/\r?\n/);while(lines.at(-1)==='')lines.pop();
+ if(lines[0]!=='BEGIN:VCALENDAR'||lines.at(-1)!=='END:VCALENDAR')fail(502,'Google Calendar returned an invalid calendar');
+ const stack=[],components=[];let block=[];
+ for(const [index,line] of lines.entries()){
+  if(line.startsWith('BEGIN:')){
+   const type=line.slice(6);if(stack.length===1)block=[];
+   if(stack.length>30||(!stack.length&&index!==0)||(type==='VCALENDAR'&&stack.length))fail(502,'Google Calendar returned an invalid calendar');
+   stack.push(type);
+  }
+  if(stack.length>1)block.push(line);
+  if(line.startsWith('END:')){
+   if(stack.pop()!==line.slice(4)||(!stack.length&&index!==lines.length-1))fail(502,'Google Calendar returned an invalid calendar');
+   if(stack.length===1&&['VEVENT','VTIMEZONE'].includes(line.slice(4)))components.push({type:line.slice(4),lines:block});
+  }
+ }
+ if(stack.length)fail(502,'Google Calendar returned an invalid calendar');return components;
+}
+function mergeCalendars(feeds){
+ const parsed=feeds.map(calendarComponents);if(feeds.length===1)return feeds[0];
+ const seen=new Set(),output=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Hearth//Family calendar//EN','CALSCALE:GREGORIAN'];
+ for(const components of parsed)for(const component of components){
+  const property=name=>{let depth=0;for(const line of component.lines){if(line.startsWith('BEGIN:'))depth++;else if(line.startsWith('END:'))depth--;else if(depth===1&&(line.startsWith(name+':')||line.startsWith(name+';')))return line.slice(line.indexOf(':')+1);}return '';};
+  const uid=property(component.type==='VEVENT'?'UID':'TZID');
+  const key=uid?component.type+'\0'+uid+'\0'+(component.type==='VEVENT'?property('RECURRENCE-ID'):''):null;
+  if(key&&seen.has(key))continue;if(key)seen.add(key);output.push(...component.lines);
+ }
+ output.push('END:VCALENDAR');return output.join('\r\n')+'\r\n';
+}
+async function fetchCalendar(url){
+ let response;try{response=await fetch(calendarURL(url),{redirect:'manual',signal:AbortSignal.timeout(10000)});}catch{fail(502,'Google Calendar is unavailable');}
+ if(!response.ok)fail(502,'Google Calendar is unavailable');
+ const reader=response.body?.getReader();if(!reader)fail(502,'Google Calendar returned an invalid calendar');
+ const chunks=[];let size=0;try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>MAX_BODY){await reader.cancel();fail(502,'Google Calendar is too large to display');}chunks.push(value);}}catch(error){if(error instanceof HTTPError)throw error;fail(502,'Google Calendar is unavailable');}
+ const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}return new TextDecoder().decode(bytes);
+}
 async function releaseAsset(request,env,path,manifest=false){
  if(!env.ASSETS)fail(404,'No Hearth update is published');const asset=await env.ASSETS.fetch(new Request(new URL(path,request.url),{method:'GET'}));
  if(asset.status!==200)fail(404,'No Hearth update is published');
@@ -118,10 +170,33 @@ async function route(request,env){const url=new URL(request.url),path=url.pathna
  let match=path.match(/^\/api\/admin\/users\/([^/]+)\/revoke$/);if(match&&method==='POST'){admin(user);if(match[1]===user.id)fail(400,'Cannot revoke your owner account');await env.DB.batch([query(env,"UPDATE users SET disabled=1 WHERE id=? AND role!='admin'",match[1]),query(env,'DELETE FROM sessions WHERE user_id=?',match[1])]);return json({ok:true});}
  if(path==='/api/admin/devices'){admin(user);if(method==='GET')return json((await query(env,'SELECT id,name,revoked,created_at,current_version AS currentVersion,update_status AS updateStatus,update_error AS updateError,update_reported_at AS updateReportedAt FROM devices').all()).results);await getState(env);const data=await body(request),name=String(data.name||'Family frame').slice(0,100),id=crypto.randomUUID(),token=random();await query(env,'INSERT INTO devices(id,name,token_hash,created_at) VALUES (?,?,?,?)',id,name,await digest(token),now()).run();return json({id,name,token},201);}
  match=path.match(/^\/api\/admin\/devices\/([^/]+)\/revoke$/);if(match&&method==='POST'){admin(user);await query(env,'UPDATE devices SET revoked=1 WHERE id=?',match[1]).run();return json({ok:true});}
- if(path==='/api/device'&&method==='GET')return json({cloud:true,urls:[],screenLocked:(await setting(env,'screenLocked'))==='true',calendarConnected:!!await setting(env,'calendarURL'),photosAvailable:false,updateRequestedAt:Number(await setting(env,'updateRequestedAt'))||0});
+ if(path==='/api/device'&&method==='GET'){const sources=await calendarSources(env);return json({cloud:true,urls:[],screenLocked:(await setting(env,'screenLocked'))==='true',calendarConnected:!!sources.length,calendars:calendarSummary(sources),photosAvailable:false,updateRequestedAt:Number(await setting(env,'updateRequestedAt'))||0});}
  if(path==='/api/screen-lock'&&method==='POST'){parent(user);const data=await body(request);if(typeof data.locked!=='boolean')fail(400,'locked must be true or false');await setSetting(env,'screenLocked',JSON.stringify(data.locked));return json({screenLocked:data.locked});}
- if(path==='/api/calendar-setting'&&method==='POST'){admin(user);const data=await body(request);await setSetting(env,'calendarURL',data.url?calendarURL(data.url):'');await query(env,"DELETE FROM settings WHERE key IN ('calendarCache','calendarFetched')").run();return json({ok:true,calendarConnected:!!data.url});}
- if(path==='/api/calendar'&&method==='GET'){const address=await setting(env,'calendarURL');if(!address)fail(404,'Connect a Google Calendar first');let ics=await setting(env,'calendarCache');if(!ics||Number(await setting(env,'calendarFetched'))<now()-300){const response=await fetch(calendarURL(address),{redirect:'manual',signal:AbortSignal.timeout(10000)});if(!response.ok)fail(502,'Google Calendar is unavailable');ics=await response.text();if(ics.length>MAX_BODY||!ics.startsWith('BEGIN:VCALENDAR'))fail(502,'Google Calendar returned an invalid calendar');await env.DB.batch([query(env,'INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value','calendarCache',ics),query(env,'INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value','calendarFetched',String(now()))]);}return new Response(ics,{headers:{...securityHeaders,'Content-Type':'text/calendar; charset=utf-8'}});}
+ if(path==='/api/calendar-setting'&&method==='POST'){
+  admin(user);const data=await body(request);let sources=await calendarSources(env);
+  if(data.action==='add'){
+   const url=calendarURL(data.url),name=calendarName(data.name),existing=sources.find(source=>source.url===url);
+   if(existing)existing.name=name;else{if(sources.length>=5)fail(400,'Connect up to five calendars');sources.push({id:random(),name,url});}
+  }else if(data.action==='remove'){
+   if(typeof data.id!=='string'||!sources.some(source=>source.id===data.id))fail(404,'Calendar not found');sources=sources.filter(source=>source.id!==data.id);
+  }else if(data.action===undefined){sources=data.url?[{id:random(),name:calendarName(data.name),url:calendarURL(data.url)}]:[];}
+  else fail(400,'Unknown calendar action');
+  await saveCalendarSources(env,sources);return json({ok:true,calendarConnected:!!sources.length,calendars:calendarSummary(sources)});
+ }
+ if(path==='/api/calendar'&&method==='GET'){
+  const sources=await calendarSources(env);if(!sources.length)fail(404,'Connect a Google Calendar first');
+  const config=await digest(JSON.stringify(sources));let ics=await setting(env,'calendarCache');
+  if(!ics||await setting(env,'calendarCacheConfig')!==config||Number(await setting(env,'calendarFetched'))<now()-300){
+   ics=mergeCalendars(await Promise.all(sources.map(source=>fetchCalendar(source.url))));
+   if(encoder.encode(ics).byteLength>MAX_BODY)fail(502,'Combined calendars are too large to display');
+   await env.DB.batch([
+    query(env,'INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value','calendarCache',ics),
+    query(env,'INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value','calendarFetched',String(now())),
+    query(env,'INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value','calendarCacheConfig',config)
+   ]);
+  }
+  return new Response(ics,{headers:{...securityHeaders,'Content-Type':'text/calendar; charset=utf-8'}});
+ }
  if(path==='/api/photos'&&method==='GET')return json([]);
  if(path.startsWith('/api/photo')||path.startsWith('/photo/'))fail(501,'Photos are managed on your home network for now');
  if(path.startsWith('/api/'))fail(404,'Unknown API endpoint');
