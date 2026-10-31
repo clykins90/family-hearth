@@ -61,6 +61,23 @@ test('calendar URL rejects credentials, redirects origins, query tricks and non-
  assert.equal((await call('/api/calendar-setting',{cookie,body:{url:'https://calendar.google.com/calendar/ical/example/private-token/basic.ics'}})).status,200);
  assert.equal((await (await call('/api/device',{cookie})).json()).calendarConnected,true);
 });
+test('calendar fetch uses Workers-compatible redirect blocking, caches events and rejects redirects',async(t)=>{
+ const {call,owner,sqlite}=setup(),cookie=await owner();
+ const url='https://calendar.google.com/calendar/ical/example/private-token/basic.ics';
+ await call('/api/calendar-setting',{cookie,body:{url}});
+ const ics='BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Family dinner\r\nEND:VEVENT\r\nEND:VCALENDAR';
+ let requests=0,redirect=false;
+ t.mock.method(globalThis,'fetch',async(address,options)=>{
+  requests++;assert.equal(address,url);assert.equal(options.redirect,'manual');
+  return redirect?new Response(null,{status:302,headers:{Location:'https://untrusted.example/'}}):new Response(ics);
+ });
+ const first=await call('/api/calendar',{cookie});assert.equal(first.status,200);assert.equal(await first.text(),ics);
+ assert.equal(await (await call('/api/calendar',{cookie})).text(),ics);assert.equal(requests,1);
+ sqlite.prepare("UPDATE settings SET value='0' WHERE key='calendarFetched'").run();redirect=true;
+ const rejected=await call('/api/calendar',{cookie});assert.equal(rejected.status,502);assert.equal(requests,2);
+ assert.equal(sqlite.prepare("SELECT value FROM settings WHERE key='calendarCache'").get().value,ics);
+ assert.equal((await rejected.json()).error,'Google Calendar is unavailable');
+});
 test('hostile authenticated state cannot inject rendered IDs, child names or lesson attributes',async()=>{
  const {call,owner}=setup(),cookie=await owner();await call('/api/admin/seed',{cookie,body:{state:initial}});
  const hostile=[
