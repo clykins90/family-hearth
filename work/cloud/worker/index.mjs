@@ -40,12 +40,13 @@ function validateState(state){
  const date=value=>{if(typeof value!=='string'||(value!==''&&!/^\d{4}-\d{2}-\d{2}$/.test(value)))invalid('invalid date');};
  for(const key of ['tasks','children','lessons'])if(!Array.isArray(state[key]))invalid(key+' must be an array');
  if(state.children.length>20)invalid('too many children');state.children.forEach(child);
- for(const key of ['tasks','lessons','shopping','parentTodos','kudos','notes','homeLayout']){
-  if(state[key]===undefined)continue;if(!Array.isArray(state[key])||state[key].length>(['notes','homeLayout'].includes(key)?100:2000))invalid(key+' must be a bounded list');
+ for(const key of ['tasks','lessons','shopping','parentTodos','kudos','notes','homeLayout','schoolBreaks']){
+  if(state[key]===undefined)continue;if(!Array.isArray(state[key])||state[key].length>(['notes','homeLayout','schoolBreaks'].includes(key)?100:2000))invalid(key+' must be a bounded list');
   const ids=new Set();for(const item of state[key]){if(!object(item))invalid('list items must be objects');id(item.id);if(ids.has(item.id))invalid('duplicate item identifier');ids.add(item.id);
    for(const field of ['title','subject','note','name','quantity','message','from','assignee','text','type','color','size'])if(item[field]!==undefined)text(item[field],field);
    if(item.child!==undefined)child(item.child);for(const field of ['date','due','expires'])if(item[field]!==undefined)date(item[field]);
    for(const field of ['done','hidden'])if(item[field]!==undefined&&typeof item[field]!=='boolean')invalid(field+' must be true or false');
+   if(key==='schoolBreaks'){for(const field of ['start','end']){const value=item[field];if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value)||!Number.isFinite(Date.parse(value+'T12:00:00Z'))||new Date(value+'T12:00:00Z').toISOString().slice(0,10)!==value)invalid('invalid school day off');}if(item.end<item.start)invalid('school days off must be in order');}
    if(key==='notes'&&typeof item.text!=='string')invalid('note text is required');
    if(key==='parentTodos'&&item.completedAt!==undefined&&!validCompletionTime(item.completedAt))invalid('completedAt must be a positive integer timestamp');
    if(key==='lessons'){if(typeof item.time!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(item.time)||!Number.isInteger(item.minutes)||item.minutes<1||item.minutes>1440||!Array.isArray(item.days)||item.days.length>7||!item.days.every(d=>Number.isInteger(d)&&d>=0&&d<=6))invalid('invalid lesson schedule');}

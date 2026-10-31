@@ -21,9 +21,10 @@ final class StatePolicy {
   inspect(state,0,new int[]{0});Object version=state.get("version");require(integer(version)&&((Number)version).doubleValue()>=0&&((Number)version).doubleValue()<9007199254740991d);
   for(String key:new String[]{"tasks","children","lessons"})require(state.get(key) instanceof List);
   List<?> children=(List<?>)state.get("children");require(children.size()<=20);for(Object c:children)require(child(c));
-  for(String key:new String[]{"tasks","lessons","shopping","parentTodos","kudos","notes","homeLayout"}){
+  for(String key:new String[]{"tasks","lessons","shopping","parentTodos","kudos","notes","homeLayout","schoolBreaks"}){
    if(!state.containsKey(key))continue;Object value=state.get(key);require(value instanceof List);List<?> list=(List<?>)value;require(list.size()<=(key.equals("notes")||key.equals("homeLayout")?100:2000));Set<Object> ids=new HashSet<>();
    for(Object obj:list){require(obj instanceof Map);Map<?,?> item=(Map<?,?>)obj;require(id(item.get("id"))&&ids.add(item.get("id")));fields(item);
+    if(key.equals("schoolBreaks")){for(String field:new String[]{"start","end"}){Object schoolDate=item.get(field);require(schoolDate instanceof String && ((String)schoolDate).matches("[0-9]{4}-[0-9]{2}-[0-9]{2}"));try{java.time.LocalDate.parse((String)schoolDate);}catch(Exception e){require(false);}}require(((String)item.get("start")).compareTo((String)item.get("end"))<=0);}
     if(key.equals("notes"))require(item.get("text") instanceof String);
     if(key.equals("lessons")){Object time=item.get("time"),minutes=item.get("minutes"),days=item.get("days");require(time instanceof String&&((String)time).matches("([01][0-9]|2[0-3]):[0-5][0-9]")&&integer(minutes)&&((Number)minutes).doubleValue()>=1&&((Number)minutes).doubleValue()<=1440&&days instanceof List&&((List<?>)days).size()<=7);for(Object d:(List<?>)days)require(integer(d)&&((Number)d).doubleValue()>=0&&((Number)d).doubleValue()<=6);}
    }

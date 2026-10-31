@@ -1,10 +1,9 @@
 let homeLayoutDraft=null,homeLayoutSelected='',homeLayoutMessage='',homeLayoutDragging=false,homeLayoutExtraRows=3;
 
 function homeWidgetDefinitions(){return [
- {id:'kid-winslow',label:'Winslow',x:0,y:0,w:6,h:9},
- {id:'kid-darby',label:'Darby',x:6,y:0,w:6,h:9},
+ {id:'kids-chores',label:'Kids’ chores',x:0,y:0,w:6,h:9},
  {id:'school',label:'School',x:0,y:9,w:6,h:6},
- {id:'calendar',label:'Calendar',x:6,y:9,w:6,h:6},
+ {id:'calendar',label:'Calendar',x:6,y:0,w:6,h:9},
  ...visibleNotes().map((n,i)=>({id:'note-'+n.id,label:n.text.length>38?n.text.slice(0,38)+'…':n.text,note:n,x:(i%3)*4,y:15+Math.floor(i/3)*4,w:4,h:4}))
 ];}
 function homeLayoutMinimum(id){return id.startsWith('note-')?{w:2,h:2}:{w:3,h:3};}
@@ -12,7 +11,8 @@ function homeLayoutOverlaps(a,b){return a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a
 function homeLayoutBoxValid(box){const min=homeLayoutMinimum(box.id);return ['x','y','w','h'].every(k=>Number.isInteger(box[k]))&&box.x>=0&&box.y>=0&&box.w>=min.w&&box.h>=min.h&&box.x+box.w<=12&&box.y+box.h<=120;}
 function homeLayoutConflict(box,list){return list.some(other=>other.id!==box.id&&homeLayoutOverlaps(box,other));}
 function normalizeHomeLayout(raw,definitions=homeWidgetDefinitions()){
- const saved=Array.isArray(raw)?raw:[],result=[];
+ let saved=Array.isArray(raw)?raw:[];const result=[];
+ if(!saved.some(b=>b?.id==='kids-chores')){const old=saved.find(b=>b?.id==='kid-winslow');saved=saved.filter(b=>!['kid-winslow','kid-darby'].includes(b?.id)).map(b=>b?.id==='calendar'&&b.x===6&&b.y===9&&b.w===6&&b.h===6?{...b,y:0,h:9}:b);if(old)saved.push({...old,id:'kids-chores',w:Math.min(6,old.w),h:9});}
  for(const def of definitions){const existing=saved.find(v=>v&&v.id===def.id);let box={id:def.id,x:def.x,y:def.y,w:def.w,h:def.h};
   if(existing){const candidate={id:def.id,x:existing.x,y:existing.y,w:existing.w,h:existing.h};if(homeLayoutBoxValid(candidate))box=candidate;}
   if(homeLayoutConflict(box,result)){let found=false;const start=Math.max(0,...result.map(r=>r.y+r.h));for(let y=start;y<=120-box.h&&!found;y++){for(let x=0;x<=12-box.w;x++){const candidate={...box,x,y};if(!homeLayoutConflict(candidate,result)){box=candidate;found=true;break;}}}if(!found)throw Error('The home layout is full. Remove a note or reduce widget sizes.');}
@@ -21,6 +21,7 @@ function normalizeHomeLayout(raw,definitions=homeWidgetDefinitions()){
  return result;
 }
 function homeWidgetContents(def){
+ if(def.id==='kids-chores')return compactChoresWidget();
  if(def.id==='kid-winslow')return kidCard('Winslow');
  if(def.id==='kid-darby')return kidCard('Darby');
  if(def.id==='school')return `<section class="card"><h2>Winslow’s school day</h2>${lessonRows(new Date().getDay()).map(l=>`<div class="row"><span class="pill">${timeFmt(l.time)}</span><div class="grow">${esc(l.subject)}<div class="muted">${l.minutes} minutes</div></div></div>`).join('')||'<div class="empty">No subjects scheduled today.</div>'}<button class="quiet small" onclick="go('school')">Open school week</button></section>`;
@@ -28,7 +29,7 @@ function homeWidgetContents(def){
  const n=def.note,color=['cream','rose','mint','lavender'].includes(n.color)?n.color:'cream',size=['small','medium','large'].includes(n.size)?n.size:'medium';
  return `<section class="grid-note note-${color} note-${size}"><div>${esc(n.text)}</div></section>`;
 }
-function gridHomeView(){const defs=homeWidgetDefinitions(),layout=normalizeHomeLayout(state.homeLayout,defs);return `<div class="home-widget-grid">${layout.map(box=>{const def=defs.find(d=>d.id===box.id);return `<div class="home-widget ${def.note?'home-widget-note':''}" data-home-widget="${esc(box.id)}" style="grid-column:${box.x+1}/span ${box.w};grid-row:${box.y+1}/span ${box.h}">${homeWidgetContents(def)}</div>`;}).join('')}</div>`;}
+function gridHomeView(){const defs=homeWidgetDefinitions(),layout=normalizeHomeLayout(state.homeLayout,defs);return `<div class="home-widget-grid">${layout.filter(box=>box.id!=='school'||schoolWidgetVisible()).map(box=>{const def=defs.find(d=>d.id===box.id);return `<div class="home-widget ${def.note?'home-widget-note':''}" data-home-widget="${esc(box.id)}" style="grid-column:${box.x+1}/span ${box.w};grid-row:${box.y+1}/span ${box.h}">${homeWidgetContents(def)}</div>`;}).join('')}</div>`;}
 function openLayoutEditor(){try{homeLayoutDraft=normalizeHomeLayout(state.homeLayout);homeLayoutSelected=homeLayoutDraft[0]?.id||'';homeLayoutMessage='';homeLayoutExtraRows=3;tab='layout';render();}catch(e){toast(e.message);}}
 function layoutEditorView(){
  const defs=homeWidgetDefinitions();if(!homeLayoutDraft)homeLayoutDraft=normalizeHomeLayout(state.homeLayout,defs);else homeLayoutDraft=normalizeHomeLayout(homeLayoutDraft,defs);
