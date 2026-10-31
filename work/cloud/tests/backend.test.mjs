@@ -150,6 +150,15 @@ test('multi-megabyte calendar caches use bounded UTF-8 chunks and remove obsolet
  sqlite.prepare("UPDATE settings SET value='0' WHERE key='calendarFetched'").run();text=large;await call('/api/calendar',{cookie});
  await call('/api/calendar-setting',{cookie,body:{url:''}});assert.equal(sqlite.prepare("SELECT count(*) AS n FROM settings WHERE key LIKE 'calendarCache%' OR key='calendarFetched'").get().n,0);
 });
+test('migrated legacy Family plus personal calendar can publish and reuse a large merged cache',async(t)=>{
+ const {call,owner,sqlite}=setup(),cookie=await owner();
+ const family='https://calendar.google.com/calendar/ical/family/private-family/basic.ics',personal='https://calendar.google.com/calendar/ical/personal/private-personal/basic.ics';
+ sqlite.prepare('INSERT INTO settings(key,value) VALUES (?,?)').run('calendarURL',family);
+ const added=await call('/api/calendar-setting',{cookie,body:{action:'add',url:personal,name:'Court'}});assert.equal(added.status,200);assert.equal((await added.json()).calendars[0].id,'legacy');
+ let requests=0;t.mock.method(globalThis,'fetch',async url=>{requests++;return new Response(url===family?'BEGIN:VCALENDAR\r\nEND:VCALENDAR':'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:personal\r\nDTSTART:20261101T120000Z\r\nSUMMARY:Personal event\r\nDESCRIPTION:'+'x'.repeat(2200000)+'\r\nEND:VEVENT\r\nEND:VCALENDAR');});
+ const response=await call('/api/calendar',{cookie});assert.equal(response.status,200);const text=await response.text();assert.ok(text.includes('SUMMARY:Personal event'));assert.ok(Buffer.byteLength(text)>2000000);
+ assert.equal(await (await call('/api/calendar',{cookie})).text(),text);assert.equal(requests,2);assert.ok(sqlite.prepare("SELECT count(*) AS n FROM settings WHERE key GLOB 'calendarCacheChunk:*'").get().n>4);
+});
 test('an in-flight calendar fetch cannot restore a removed source or its cache',async(t)=>{
  const {call,owner,sqlite}=setup(),cookie=await owner();await call('/api/calendar-setting',{cookie,body:{url:'https://calendar.google.com/calendar/ical/example/private-token/basic.ics'}});
  t.mock.method(globalThis,'fetch',async()=>{assert.equal((await call('/api/calendar-setting',{cookie,body:{url:''}})).status,200);return new Response('BEGIN:VCALENDAR\r\nEND:VCALENDAR');});

@@ -126,12 +126,12 @@ async function readCalendarCache(env,config){
  const chunks=[];for(let i=0;i<count;i++){const chunk=values.get('calendarCacheChunk:'+i);if(typeof chunk!=='string')return null;chunks.push(chunk);}return chunks.join('');
 }
 async function writeCalendarCache(env,sources,config,ics){
- const chunks=calendarChunks(ics),expected=sources[0]?.id==='legacy'?sources[0].url:JSON.stringify(sources);
+ const chunks=calendarChunks(ics),expected=JSON.stringify(sources),legacyURL=sources.length===1&&sources[0].id==='legacy'?sources[0].url:null;
  // D1 runs this batch atomically. Every statement checks the source snapshot so
  // a completed fetch cannot resurrect a calendar removed while it was loading.
- const condition="COALESCE((SELECT value FROM settings WHERE key='calendarSources'),(SELECT value FROM settings WHERE key='calendarURL'),'')=?";
- const statements=[query(env,"DELETE FROM settings WHERE (key IN ('calendarCache','calendarFetched','calendarCacheConfig','calendarCacheChunks') OR key GLOB 'calendarCacheChunk:*') AND "+condition,expected)];
- const put=(key,value)=>statements.push(query(env,'INSERT INTO settings(key,value) SELECT ?,? WHERE '+condition+' ON CONFLICT(key) DO UPDATE SET value=excluded.value',key,value,expected));
+ const condition="((SELECT value FROM settings WHERE key='calendarSources')=? OR (? IS NOT NULL AND NOT EXISTS(SELECT 1 FROM settings WHERE key='calendarSources') AND (SELECT value FROM settings WHERE key='calendarURL')=?))";
+ const statements=[query(env,"DELETE FROM settings WHERE (key IN ('calendarCache','calendarFetched','calendarCacheConfig','calendarCacheChunks') OR key GLOB 'calendarCacheChunk:*') AND "+condition,expected,legacyURL,legacyURL)];
+ const put=(key,value)=>statements.push(query(env,'INSERT INTO settings(key,value) SELECT ?,? WHERE '+condition+' ON CONFLICT(key) DO UPDATE SET value=excluded.value',key,value,expected,legacyURL,legacyURL));
  if(chunks.length===1)put('calendarCache',chunks[0]);else{for(let i=0;i<chunks.length;i++)put('calendarCacheChunk:'+i,chunks[i]);put('calendarCacheChunks',String(chunks.length));}
  put('calendarCacheConfig',config);put('calendarFetched',String(now()));
  const results=await env.DB.batch(statements);if(!results.at(-1).meta.changes)fail(409,'Calendar settings changed. Refresh to load the updated calendars.');
