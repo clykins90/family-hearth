@@ -25,7 +25,7 @@ function homeWidgetContents(def){
  if(def.id==='kid-winslow')return kidCard('Winslow');
  if(def.id==='kid-darby')return kidCard('Darby');
  if(def.id==='school')return `<section class="card"><h2>Winslow’s school day</h2>${lessonRows(new Date().getDay()).map(l=>`<div class="row"><span class="pill">${timeFmt(l.time)}</span><div class="grow">${esc(l.subject)}<div class="muted">${l.minutes} minutes</div></div></div>`).join('')||'<div class="empty">No subjects scheduled today.</div>'}<button class="quiet small" onclick="go('school')">Open school week</button></section>`;
- if(def.id==='calendar')return `<section class="card"><h2>Family calendar</h2>${upcomingEvents().map(eventRow).join('')||`<div class="empty">${esc(calendarError||'No events today.')}</div>`}<button class="quiet small" onclick="go('calendar')">Open calendar</button></section>`;
+ if(def.id==='calendar')return `<section class="card"><h2>Family calendar</h2>${calendarError?`<p class="muted" role="status">${esc(calendarError)}</p>`:''}${upcomingEvents().map(eventRow).join('')||(!calendarError?'<div class="empty">No events today.</div>':'')}<button class="quiet small" onclick="go('calendar')">Open calendar</button></section>`;
  const n=def.note,color=['cream','rose','mint','lavender'].includes(n.color)?n.color:'cream',size=['small','medium','large'].includes(n.size)?n.size:'medium';
  return `<section class="grid-note note-${color} note-${size}"><div>${esc(n.text)}</div></section>`;
 }

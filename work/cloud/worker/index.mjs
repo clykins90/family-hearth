@@ -107,6 +107,33 @@ function mergeCalendars(feeds){
  }
  output.push('END:VCALENDAR');return output.join('\r\n')+'\r\n';
 }
+// The frame only displays titles and dates. Do not repeatedly send years of
+// descriptions, attendee lists and attachments to its small WebView.
+function compactCalendar(text,timestamp=Date.now()){
+ const keep=new Set(['UID','SUMMARY','DTSTART','DTEND','DURATION','RRULE','RDATE','EXDATE','RECURRENCE-ID','STATUS','SEQUENCE','DTSTAMP']);
+ const day=86400000,min=timestamp-16*day,max=timestamp+62*day;
+ const date=value=>{const m=/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})Z?)?$/.exec(value);return m?Date.UTC(+m[1],+m[2]-1,+m[3],+(m[4]||0),+(m[5]||0),+(m[6]||0)):NaN;};
+ const output=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Hearth//Display calendar//EN','CALSCALE:GREGORIAN'];
+ for(const component of calendarComponents(text)){
+  if(component.type==='VTIMEZONE'){output.push(...component.lines);continue;}
+  const lines=[],values=new Map();let depth=0;
+  for(const line of component.lines){
+   if(line.startsWith('BEGIN:')){depth++;continue;}if(line.startsWith('END:')){depth--;continue;}
+   if(depth!==1)continue;const colon=line.indexOf(':');if(colon<0)continue;const name=line.slice(0,colon).split(';')[0];
+   if(keep.has(name)){lines.push(line);values.set(name,line.slice(colon+1));}
+  }
+  // Keep every recurring master and exception, even when its original date is
+  // old. Their rules, exclusions and moved occurrences need the complete set.
+  if(!values.has('RRULE')&&!values.has('RDATE')&&!values.has('RECURRENCE-ID')){
+   const start=date(values.get('DTSTART')||''),end=date(values.get('DTEND')||'');
+   // Two-day padding accounts for floating/TZID dates without guessing offsets.
+   // Unknown duration is deliberately retained rather than dropping a long event.
+   if(Number.isFinite(start)&&(start>max||(!values.has('DURATION')&&(Number.isFinite(end)?end:start+day)<min)))continue;
+  }
+  output.push('BEGIN:VEVENT',...lines,'END:VEVENT');
+ }
+ output.push('END:VCALENDAR');return output.join('\r\n')+'\r\n';
+}
 async function fetchCalendar(url){
  let response;try{response=await fetch(calendarURL(url),{redirect:'manual',signal:AbortSignal.timeout(10000)});}catch{fail(502,'Google Calendar is unavailable');}
  if(!response.ok)fail(502,'Google Calendar is unavailable');
@@ -210,10 +237,10 @@ async function route(request,env){const url=new URL(request.url),path=url.pathna
  }
  if(path==='/api/calendar'&&method==='GET'){
   const sources=await calendarSources(env);if(!sources.length)fail(404,'Connect a Google Calendar first');
-  const config=await digest(JSON.stringify(sources));let ics=await readCalendarCache(env,config);
+  const config=await digest('display-v1:'+JSON.stringify(sources));let ics=await readCalendarCache(env,config);
   if(!ics){
    const feeds=[];let total=0;for(const source of sources){const feed=await fetchCalendar(source.url);total+=encoder.encode(feed).byteLength;if(total>MAX_CALENDAR_TOTAL)fail(502,'Combined calendars exceed the 14 MB display limit');feeds.push(feed);}
-   ics=mergeCalendars(feeds);await writeCalendarCache(env,sources,config,ics);
+   ics=compactCalendar(mergeCalendars(feeds));await writeCalendarCache(env,sources,config,ics);
   }
   return new Response(ics,{headers:{...securityHeaders,'Content-Type':'text/calendar; charset=utf-8'}});
  }
@@ -225,4 +252,4 @@ async function route(request,env){const url=new URL(request.url),path=url.pathna
  if(!env.ASSETS)fail(404,'Web interface has not been deployed');const response=await env.ASSETS.fetch(request);const headers=new Headers(response.headers);for(const [key,value] of Object.entries(securityHeaders))headers.set(key,value);return new Response(response.body,{status:response.status,headers});
 }
 export default {async fetch(request,env){try{return await route(request,env);}catch(error){return json({error:error instanceof HTTPError?error.message:'Service temporarily unavailable'},error instanceof HTTPError?error.status:500);}}};
-export {passwordHash,calendarURL,validateState};
+export {passwordHash,calendarURL,validateState,compactCalendar};

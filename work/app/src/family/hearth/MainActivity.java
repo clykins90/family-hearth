@@ -68,6 +68,11 @@ public class MainActivity extends Activity {
   TripSnapshot latestTrip;
   final class TripSnapshot {final JSONObject value;final long expires,deadline;TripSnapshot(JSONObject value,long expires,long deadline){this.value=value;this.expires=expires;this.deadline=deadline;}}
   final Object cloudLock=new Object();
+  final Object calendarLock=new Object();
+  volatile CloudCalendarSnapshot cloudCalendarCache;
+  long calendarGeneration=0;
+  final class CloudCalendarSnapshot {final String text;final long fetchedAt;CloudCalendarSnapshot(String text,long fetchedAt){this.text=text;this.fetchedAt=fetchedAt;}}
+  void clearCloudCalendar(){cloudCalendarCache=null;calendarGeneration++;}
   final ScheduledExecutorService poller=Executors.newSingleThreadScheduledExecutor();
   final OtaUpdater ota;
   final AtomicFile file=new AtomicFile(new File(getFilesDir(),"family.json"));
@@ -92,12 +97,37 @@ public class MainActivity extends Activity {
   class CloudResult {final int code;final String text;CloudResult(int code,String text){this.code=code;this.text=text;}}
   CloudResult cloudCall(String origin,String access,String path,String payload)throws Exception{
    HttpURLConnection c=(HttpURLConnection)new URL(origin+path).openConnection();
-   c.setInstanceFollowRedirects(false);c.setConnectTimeout(7000);c.setReadTimeout(7000);c.setUseCaches(false);
+   c.setInstanceFollowRedirects(false);c.setConnectTimeout(7000);c.setReadTimeout(path.equals("/api/calendar")?30000:7000);c.setUseCaches(false);
    c.setRequestProperty("Authorization","Bearer "+access);c.setRequestProperty("Accept","application/json");
    try{
     if(payload!=null){c.setRequestMethod("POST");c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json");byte[] bytes=payload.getBytes(StandardCharsets.UTF_8);c.setFixedLengthStreamingMode(bytes.length);try(OutputStream out=c.getOutputStream()){out.write(bytes);}}
     int code=c.getResponseCode();InputStream in=code>=200&&code<300?c.getInputStream():c.getErrorStream();return new CloudResult(code,in==null?"":new String(read(in),StandardCharsets.UTF_8));
    }finally{c.disconnect();}
+  }
+  Response cloudCalendar(){
+   // Serialize calendar refreshes without holding up trip, lock, or list sync.
+   synchronized(calendarLock){
+    final String origin,access;final long generation;
+    synchronized(cloudLock){
+     if(!cloudConfigured()||!cloudOnline)return error(Response.Status.SERVICE_UNAVAILABLE,"Offline: calendar updates are unavailable.");
+     if(!cloudCalendarConnected)return error(Response.Status.NOT_FOUND,"Connect Google Calendar on the online parent page.");
+     CloudCalendarSnapshot saved=cloudCalendarCache;
+     if(saved!=null&&System.currentTimeMillis()-saved.fetchedAt<300000)return newFixedLengthResponse(Response.Status.OK,"text/calendar",saved.text);
+     origin=cloudUrl;access=cloudToken;generation=calendarGeneration;
+    }
+    try{
+     CloudResult result=cloudCall(origin,access,"/api/calendar",null);
+     synchronized(cloudLock){
+      // Pairing changes and revocations invalidate any refresh already in flight.
+      if(generation!=calendarGeneration||!origin.equals(cloudUrl)||!access.equals(cloudToken)||!cloudCalendarConnected)return error(Response.Status.CONFLICT,"Calendar connection changed. Refresh to try again.");
+      if(result.code==401||result.code==403){markCloudFailure(result.code);return error(Response.Status.FORBIDDEN,"Calendar access needs to be reconnected.");}
+      if(result.code!=200)return error(Response.Status.SERVICE_UNAVAILABLE,"Calendar refresh failed ("+result.code+"). Try Refresh again shortly.");
+      if(!result.text.startsWith("BEGIN:VCALENDAR"))return error(Response.Status.SERVICE_UNAVAILABLE,"The online service returned an invalid calendar.");
+      cloudCalendarCache=new CloudCalendarSnapshot(result.text,System.currentTimeMillis());
+      return newFixedLengthResponse(Response.Status.OK,"text/calendar",result.text);
+     }
+    }catch(Exception e){return error(Response.Status.SERVICE_UNAVAILABLE,"Calendar connection interrupted. Try Refresh again shortly.");}
+   }
   }
   JSONObject validCloudState(CloudResult r)throws Exception{
    if(r.code!=200||r.text.length()>1000000)throw new IOException("Online state unavailable");
@@ -105,7 +135,7 @@ public class MainActivity extends Activity {
    if(!next.has("version")||next.getLong("version")<0||!(next.opt("tasks") instanceof JSONArray)||!(next.opt("children") instanceof JSONArray))throw new IOException("Online state is not initialized");
    return next;
   }
-  void markCloudFailure(int code){if(code==401||code==403)clearTrip();cloudOnline=false;cloudError=(code==401||code==403)?"Online access needs to be reconnected.":code==503?"The online service is unavailable or has not been initialized.":"The online service is unavailable. Showing saved data.";if(!closed)runOnUiThread(()->applyCloudIndicator());}
+  void markCloudFailure(int code){if(code==401||code==403){clearTrip();clearCloudCalendar();}cloudOnline=false;cloudError=(code==401||code==403)?"Online access needs to be reconnected.":code==503?"The online service is unavailable or has not been initialized.":"The online service is unavailable. Showing saved data.";if(!closed)runOnUiThread(()->applyCloudIndicator());}
   void clearTrip(){synchronized(tripLock){latestTrip=null;}}
   JSONObject tripResponse()throws Exception{synchronized(tripLock){
    if(!cloudConfigured()||(latestTrip!=null&&(System.currentTimeMillis()>=latestTrip.expires||android.os.SystemClock.elapsedRealtime()>=latestTrip.deadline)))latestTrip=null;
@@ -147,7 +177,7 @@ public class MainActivity extends Activity {
   void cacheCloudState(JSONObject next)throws Exception{synchronized(this){if(next.getLong("version")!=state.optLong("version",-1)||!next.toString().equals(state.toString()))save(next);}}
   void applyCloudDevice(JSONObject info){
    ota.requested(info.optLong("updateRequestedAt",0));
-   cloudCalendarConnected=info.optBoolean("calendarConnected",false);
+   cloudCalendarConnected=info.optBoolean("calendarConnected",false);if(!cloudCalendarConnected)clearCloudCalendar();
    if(info.has("screenLocked")){boolean locked=info.optBoolean("screenLocked",false);if(locked!=screenLocked){screenLocked=locked;getPreferences(0).edit().putBoolean("screenLocked",locked).apply();if(!closed)runOnUiThread(()->applyLockIndicator());}}
   }
   void pollCloud(){
@@ -180,7 +210,7 @@ public class MainActivity extends Activity {
    if(!loopback(req))return error(Response.Status.FORBIDDEN,"Pairing must be performed directly on the frame.");
    JSONObject config=new JSONObject(payload);
    synchronized(cloudLock){
-    if(config.optBoolean("disconnect",false)){if(!getPreferences(0).edit().remove("cloudUrl").remove("cloudToken").commit())return error(Response.Status.INTERNAL_ERROR,"Could not save the connection change.");clearTrip();cloudUrl="";cloudToken="";cloudOnline=false;cloudError="";cloudCalendarConnected=false;cloudLastSync=0;cache="";cacheAt=0;runOnUiThread(()->applyCloudIndicator());return json(new JSONObject().put("connected",false));}
+    if(config.optBoolean("disconnect",false)){if(!getPreferences(0).edit().remove("cloudUrl").remove("cloudToken").commit())return error(Response.Status.INTERNAL_ERROR,"Could not save the connection change.");clearTrip();clearCloudCalendar();cloudUrl="";cloudToken="";cloudOnline=false;cloudError="";cloudCalendarConnected=false;cloudLastSync=0;cache="";cacheAt=0;runOnUiThread(()->applyCloudIndicator());return json(new JSONObject().put("connected",false));}
     final String origin;try{origin=validatedCloudOrigin(config.getString("url"));}catch(Exception e){return error(Response.Status.BAD_REQUEST,"Use the exact HTTPS workers.dev site origin, with no path or query.");}
     String access=config.getString("token");if(access.length()<24||access.length()>2048||access.matches(".*\\s.*"))return error(Response.Status.BAD_REQUEST,"A valid device pairing token is required.");
     CloudResult result=cloudCall(origin,access,"/api/state",null);if(result.code!=200)return error(Response.Status.CONFLICT,"Pairing failed. Seed the online service from the frame and create a device token first.");
@@ -188,7 +218,7 @@ public class MainActivity extends Activity {
     CloudResult deviceResult=cloudCall(origin,access,"/api/device",null);if(deviceResult.code!=200)return error(Response.Status.CONFLICT,"The device token cannot read this site's frame settings.");
     JSONObject deviceInfo=new JSONObject(deviceResult.text),previous=state;cacheCloudState(next);
     if(!getPreferences(0).edit().putString("cloudUrl",origin).putString("cloudToken",access).commit()){synchronized(this){save(previous);}return error(Response.Status.INTERNAL_ERROR,"Pairing settings could not be saved. Try again.");}
-    clearTrip();cloudUrl=origin;cloudToken=access;cloudOnline=true;cloudError="";cloudLastSync=System.currentTimeMillis();cache="";cacheAt=0;applyCloudDevice(deviceInfo);runOnUiThread(()->applyCloudIndicator());return json(new JSONObject().put("connected",true).put("url",origin));
+    clearTrip();clearCloudCalendar();cloudUrl=origin;cloudToken=access;cloudOnline=true;cloudError="";cloudLastSync=System.currentTimeMillis();cache="";cacheAt=0;applyCloudDevice(deviceInfo);runOnUiThread(()->applyCloudIndicator());return json(new JSONObject().put("connected",true).put("url",origin));
    }
   }
   Response json(Object o){Response r=newFixedLengthResponse(Response.Status.OK,"application/json",o.toString());r.addHeader("Cache-Control","no-store");return r;}
@@ -247,12 +277,7 @@ public class MainActivity extends Activity {
    if(cloudConfigured()&&req.getMethod()==Method.POST&&(path.equals("/api/screen-lock")||path.equals("/api/calendar-setting")))return error(Response.Status.FORBIDDEN,"Use the online parent page to manage the frame lock and calendar.");
    if(path.equals("/api/screen-lock")&&req.getMethod()==Method.POST){if(req.getRemoteIpAddress().equals("127.0.0.1"))return error(Response.Status.FORBIDDEN,"Use your phone to lock or unlock the frame.");boolean locked=new JSONObject(body.get("postData")).getBoolean("locked");screenLocked=locked;getPreferences(0).edit().putBoolean("screenLocked",locked).commit();runOnUiThread(()->applyLockIndicator());return json(new JSONObject().put("screenLocked",screenLocked));}
    if(path.equals("/api/calendar-setting")&&req.getMethod()==Method.POST){String url=new JSONObject(body.get("postData")).getString("url").trim();if(!url.isEmpty()){URL u=new URL(url);if(!u.getProtocol().equals("https")||!u.getHost().equals("calendar.google.com")||!u.getPath().startsWith("/calendar/ical/")||u.getPort()!=-1) return error(Response.Status.BAD_REQUEST,"Use a Google Calendar Secret address in iCal format.");}cal=url;cache="";cacheAt=0;getPreferences(0).edit().putString("calendar",url).apply();return json("{}");}
-   if(path.equals("/api/calendar")&&cloudConfigured()){synchronized(cloudLock){
-    if(!cloudOnline)return error(Response.Status.SERVICE_UNAVAILABLE,"Offline: calendar updates are unavailable.");
-    if(!cloudCalendarConnected)return error(Response.Status.NOT_FOUND,"Connect Google Calendar on the online parent page.");
-    if(System.currentTimeMillis()-cacheAt>300000){try{CloudResult result=cloudCall(cloudUrl,cloudToken,"/api/calendar",null);if(result.code!=200)return error(Response.Status.SERVICE_UNAVAILABLE,"Google Calendar could not be loaded from the online service.");cache=result.text;cacheAt=System.currentTimeMillis();}catch(Exception e){return error(Response.Status.SERVICE_UNAVAILABLE,"Calendar connection interrupted. Try again shortly.");}}
-    return newFixedLengthResponse(Response.Status.OK,"text/calendar",cache);
-   }}
+   if(path.equals("/api/calendar")&&cloudConfigured())return cloudCalendar();
    if(path.equals("/api/calendar")){synchronized(this){if(cal.isEmpty())return error(Response.Status.NOT_FOUND,"Connect Google Calendar in Settings.");if(System.currentTimeMillis()-cacheAt>300000){HttpURLConnection c=(HttpURLConnection)new URL(cal).openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(10000);c.setReadTimeout(10000);try{if(c.getResponseCode()!=200)return error(Response.Status.INTERNAL_ERROR,"Google Calendar could not be loaded. Check the calendar link in Settings.");cache=new String(read(c.getInputStream()),StandardCharsets.UTF_8);cacheAt=System.currentTimeMillis();}finally{c.disconnect();}}return newFixedLengthResponse(Response.Status.OK,"text/calendar",cache);}}
    File photos=new File(getFilesDir(),"photos");photos.mkdirs();
    if(path.equals("/api/photos")){JSONArray a=new JSONArray();String[] names=photos.list();if(names!=null){Arrays.sort(names);for(String n:names)if(n.endsWith(".jpg"))a.put(n);}return json(a);}

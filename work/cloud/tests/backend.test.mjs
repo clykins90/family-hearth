@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-import worker from '../worker/index.mjs';
+import worker,{compactCalendar} from '../worker/index.mjs';
 import ICAL from '../../app/assets/ical.js';
 
 function setup(){
@@ -72,11 +72,11 @@ test('calendar fetch uses Workers-compatible redirect blocking, caches events an
   requests++;assert.equal(address,url);assert.equal(options.redirect,'manual');
   return redirect?new Response(null,{status:302,headers:{Location:'https://untrusted.example/'}}):new Response(ics);
  });
- const first=await call('/api/calendar',{cookie});assert.equal(first.status,200);assert.equal(await first.text(),ics);
- assert.equal(await (await call('/api/calendar',{cookie})).text(),ics);assert.equal(requests,1);
+ const first=await call('/api/calendar',{cookie});assert.equal(first.status,200);assert.equal(await first.text(),compactCalendar(ics));
+ assert.equal(await (await call('/api/calendar',{cookie})).text(),compactCalendar(ics));assert.equal(requests,1);
  sqlite.prepare("UPDATE settings SET value='0' WHERE key='calendarFetched'").run();redirect=true;
  const rejected=await call('/api/calendar',{cookie});assert.equal(rejected.status,502);assert.equal(requests,2);
- assert.equal(sqlite.prepare("SELECT value FROM settings WHERE key='calendarCache'").get().value,ics);
+ assert.equal(sqlite.prepare("SELECT value FROM settings WHERE key='calendarCache'").get().value,compactCalendar(ics));
  assert.equal((await rejected.json()).error,'Google Calendar is unavailable');
 });
 test('adding calendars preserves legacy Family, exposes no feed secrets, and removes only the selected calendar',async()=>{
@@ -97,7 +97,7 @@ test('adding calendars preserves legacy Family, exposes no feed secrets, and rem
  await call('/api/calendar-setting',{cookie,body:{action:'remove',id:result.calendars[1].id}});
  assert.equal((await (await call('/api/device',{cookie})).json()).calendarConnected,false);assert.equal((await call('/api/calendar',{cookie})).status,404);
 });
-test('multiple calendars merge timezones, recurring masters, exceptions, alarms and duplicate invitations',async(t)=>{
+test('multiple calendars merge timezones, recurring masters, exceptions and duplicate invitations',async(t)=>{
  const {call,owner,sqlite}=setup(),cookie=await owner();
  const urls=['family','personal'].map(id=>'https://calendar.google.com/calendar/ical/'+id+'/private-example/basic.ics');
  for(let i=0;i<urls.length;i++)await call('/api/calendar-setting',{cookie,body:{action:'add',url:urls[i],name:['Family','Court'][i]}});
@@ -108,7 +108,7 @@ test('multiple calendars merge timezones, recurring masters, exceptions, alarms 
  const wrap=parts=>'BEGIN:VCALENDAR\r\nVERSION:2.0\r\n'+parts.join('\r\n')+'\r\nEND:VCALENDAR\r\n';
  let requests=0;t.mock.method(globalThis,'fetch',async url=>{requests++;return new Response(url===urls[0]?wrap([timezone,master,exception]):wrap([timezone,master,exception,personal]));});
  const response=await call('/api/calendar',{cookie});assert.equal(response.status,200);const merged=await response.text();
- assert.equal((merged.match(/BEGIN:VCALENDAR/g)||[]).length,1);assert.equal((merged.match(/BEGIN:VTIMEZONE/g)||[]).length,1);assert.equal((merged.match(/BEGIN:VEVENT/g)||[]).length,3);assert.equal((merged.match(/BEGIN:VALARM/g)||[]).length,1);
+ assert.equal((merged.match(/BEGIN:VCALENDAR/g)||[]).length,1);assert.equal((merged.match(/BEGIN:VTIMEZONE/g)||[]).length,1);assert.equal((merged.match(/BEGIN:VEVENT/g)||[]).length,3);assert.equal((merged.match(/BEGIN:VALARM/g)||[]).length,0);
  assert.ok(merged.includes('SUMMARY:Family dinner'));assert.ok(merged.includes('RECURRENCE-ID;TZID=America/Denver:20261108T120000'));assert.ok(merged.includes('SUMMARY:Appointment'));assert.equal(requests,2);
  const parsed=new ICAL.Component(ICAL.parse(merged));assert.equal(parsed.getAllSubcomponents('vevent').length,3);assert.equal(parsed.getAllSubcomponents('vtimezone').length,1);
  const recurring=new ICAL.Event(parsed.getAllSubcomponents('vevent')[0]);recurring.relateException(new ICAL.Event(parsed.getAllSubcomponents('vevent')[1]));
@@ -133,19 +133,19 @@ test('invalid and oversized calendar feeds never replace a cached calendar',asyn
  assert.equal((await call('/api/calendar',{cookie})).status,200);
  for(const invalid of ['<html>Login</html>','BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nEND:VCALENDAR','x'.repeat(10*1024*1024+1)]){
   sqlite.prepare("UPDATE settings SET value='0' WHERE key='calendarFetched'").run();text=invalid;assert.equal((await call('/api/calendar',{cookie})).status,502);
-  assert.equal(sqlite.prepare("SELECT value FROM settings WHERE key='calendarCache'").get().value,'BEGIN:VCALENDAR\r\nEND:VCALENDAR');
+  assert.equal(sqlite.prepare("SELECT value FROM settings WHERE key='calendarCache'").get().value,compactCalendar('BEGIN:VCALENDAR\r\nEND:VCALENDAR'));
  }
 });
 test('multi-megabyte calendar caches use bounded UTF-8 chunks and remove obsolete chunks atomically',async(t)=>{
  const {call,owner,sqlite}=setup(),cookie=await owner();await call('/api/calendar-setting',{cookie,body:{url:'https://calendar.google.com/calendar/ical/example/private-token/basic.ics'}});
- const large='BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:large\r\nDTSTART:20261101T120000Z\r\nSUMMARY:Unicode history\r\nDESCRIPTION:'+('\u{1F916}\u00e9'.repeat(400000))+'\r\nEND:VEVENT\r\nEND:VCALENDAR';
+ const large='BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:large\r\nDTSTART:20261101T120000Z\r\nSUMMARY:'+('\u{1F916}\u00e9'.repeat(400000))+'\r\nEND:VEVENT\r\nEND:VCALENDAR';
  assert.ok(Buffer.byteLength(large)>2000000);let text=large,requests=0;t.mock.method(globalThis,'fetch',async()=>{requests++;return new Response(text);});
- assert.equal(await (await call('/api/calendar',{cookie})).text(),large);
+ assert.equal(await (await call('/api/calendar',{cookie})).text(),compactCalendar(large));
  const chunks=sqlite.prepare("SELECT key,value FROM settings WHERE key GLOB 'calendarCacheChunk:*'").all();assert.ok(chunks.length>4);for(const chunk of chunks){assert.ok(Buffer.byteLength(chunk.value)<=500000);assert.ok(!chunk.value.includes('\ufffd'));}
  assert.equal(sqlite.prepare("SELECT value FROM settings WHERE key='calendarCache'").get(),undefined);
- assert.equal(await (await call('/api/calendar',{cookie})).text(),large);assert.equal(requests,1);
+ assert.equal(await (await call('/api/calendar',{cookie})).text(),compactCalendar(large));assert.equal(requests,1);
  sqlite.prepare("UPDATE settings SET value='0' WHERE key='calendarFetched'").run();text='BEGIN:VCALENDAR\r\nEND:VCALENDAR';
- assert.equal(await (await call('/api/calendar',{cookie})).text(),text);assert.equal(sqlite.prepare("SELECT count(*) AS n FROM settings WHERE key GLOB 'calendarCacheChunk:*'").get().n,0);
+ assert.equal(await (await call('/api/calendar',{cookie})).text(),compactCalendar(text));assert.equal(sqlite.prepare("SELECT count(*) AS n FROM settings WHERE key GLOB 'calendarCacheChunk:*'").get().n,0);
  assert.equal(sqlite.prepare("SELECT value FROM settings WHERE key='calendarCacheChunks'").get(),undefined);
  sqlite.prepare("UPDATE settings SET value='0' WHERE key='calendarFetched'").run();text=large;await call('/api/calendar',{cookie});
  await call('/api/calendar-setting',{cookie,body:{url:''}});assert.equal(sqlite.prepare("SELECT count(*) AS n FROM settings WHERE key LIKE 'calendarCache%' OR key='calendarFetched'").get().n,0);
@@ -155,7 +155,7 @@ test('migrated legacy Family plus personal calendar can publish and reuse a larg
  const family='https://calendar.google.com/calendar/ical/family/private-family/basic.ics',personal='https://calendar.google.com/calendar/ical/personal/private-personal/basic.ics';
  sqlite.prepare('INSERT INTO settings(key,value) VALUES (?,?)').run('calendarURL',family);
  const added=await call('/api/calendar-setting',{cookie,body:{action:'add',url:personal,name:'Court'}});assert.equal(added.status,200);assert.equal((await added.json()).calendars[0].id,'legacy');
- let requests=0;t.mock.method(globalThis,'fetch',async url=>{requests++;return new Response(url===family?'BEGIN:VCALENDAR\r\nEND:VCALENDAR':'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:personal\r\nDTSTART:20261101T120000Z\r\nSUMMARY:Personal event\r\nDESCRIPTION:'+'x'.repeat(2200000)+'\r\nEND:VEVENT\r\nEND:VCALENDAR');});
+ let requests=0;t.mock.method(globalThis,'fetch',async url=>{requests++;return new Response(url===family?'BEGIN:VCALENDAR\r\nEND:VCALENDAR':'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:personal\r\nDTSTART:20261101T120000Z\r\nSUMMARY:Personal event'+'x'.repeat(2200000)+'\r\nEND:VEVENT\r\nEND:VCALENDAR');});
  const response=await call('/api/calendar',{cookie});assert.equal(response.status,200);const text=await response.text();assert.ok(text.includes('SUMMARY:Personal event'));assert.ok(Buffer.byteLength(text)>2000000);
  assert.equal(await (await call('/api/calendar',{cookie})).text(),text);assert.equal(requests,2);assert.ok(sqlite.prepare("SELECT count(*) AS n FROM settings WHERE key GLOB 'calendarCacheChunk:*'").get().n>4);
 });
@@ -170,6 +170,32 @@ test('combined calendar downloads are capped at fourteen MiB before caching',asy
  const text='BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:large\r\nDESCRIPTION:'+'x'.repeat(9*1024*1024)+'\r\nEND:VEVENT\r\nEND:VCALENDAR';
  t.mock.method(globalThis,'fetch',async()=>new Response(text));const response=await call('/api/calendar',{cookie});assert.equal(response.status,502);assert.match((await response.json()).error,/14 MB/);
  assert.equal(sqlite.prepare("SELECT count(*) AS n FROM settings WHERE key LIKE 'calendarCache%' OR key='calendarFetched'").get().n,0);
+});
+test('display calendar removes thousands of old events and bulky metadata without losing current dates or recurrence',()=>{
+ const wrap=parts=>'BEGIN:VCALENDAR\r\n'+parts.join('\r\n')+'\r\nEND:VCALENDAR';
+ const event=(id,properties)=>'BEGIN:VEVENT\r\nUID:'+id+'\r\n'+properties+'\r\nEND:VEVENT';
+ const old=Array.from({length:3000},(_,i)=>event('old-'+i,'DTSTART:20200101T120000Z\r\nSUMMARY:History\r\nDESCRIPTION:'+'x'.repeat(300)));
+ const zone='BEGIN:VTIMEZONE\r\nTZID:America/Denver\r\nBEGIN:STANDARD\r\nDTSTART:19701101T020000\r\nTZOFFSETFROM:-0600\r\nTZOFFSETTO:-0700\r\nEND:STANDARD\r\nEND:VTIMEZONE';
+ const input=wrap([...old,zone,
+  event('today','DTSTART;TZID=America/Denver:20261031T120000\r\nDTEND;TZID=America/Denver:20261031T140000\r\nSUMMARY:Today\r\nDESCRIPTION:big\r\n folded description\r\nATTENDEE:mailto:person@example.test\r\nATTACH:https://example.test/private\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nEND:VALARM'),
+  event('all-day','DTSTART;VALUE=DATE:20261101\r\nDTEND;VALUE=DATE:20261103\r\nSUMMARY:All day'),
+  event('long','DTSTART:20200101T120000Z\r\nDTEND:20261110T120000Z\r\nSUMMARY:Long event'),
+  event('duration','DTSTART:20200101T120000Z\r\nDURATION:P3000D\r\nSUMMARY:Duration event'),
+  event('future','DTSTART:20300101T120000Z\r\nSUMMARY:Far future'),
+  event('recurring','DTSTART:20200101T120000Z\r\nRRULE:FREQ=YEARLY\r\nRDATE:20261101T120000Z\r\nEXDATE:20260101T120000Z\r\nSUMMARY:Recurs'),
+  event('recurring','RECURRENCE-ID:20200101T120000Z\r\nDTSTART:20261102T120000Z\r\nSTATUS:CANCELLED\r\nSUMMARY:Moved exception')]);
+ const output=compactCalendar(input,Date.parse('2026-10-31T12:00:00Z'));assert.ok(output.length<input.length/100);
+ assert.doesNotMatch(output,/UID:old-|UID:future|DESCRIPTION|ATTENDEE|ATTACH|VALARM|folded description/);
+ for(const value of ['SUMMARY:Today','TZID=America/Denver','DTSTART;VALUE=DATE:20261101','DTEND;VALUE=DATE:20261103','SUMMARY:Long event','DURATION:P3000D','RRULE:FREQ=YEARLY','RDATE:20261101T120000Z','EXDATE:20260101T120000Z','RECURRENCE-ID:20200101T120000Z','STATUS:CANCELLED',zone])assert.ok(output.includes(value),value);
+ const parsed=new ICAL.Component(ICAL.parse(output));assert.equal(parsed.getAllSubcomponents('vevent').length,6);assert.equal(parsed.getAllSubcomponents('vtimezone').length,1);
+});
+test('old full-history cache is invalidated when display format changes',async(t)=>{
+ const {call,owner,sqlite}=setup(),cookie=await owner();await call('/api/calendar-setting',{cookie,body:{url:'https://calendar.google.com/calendar/ical/example/private-token/basic.ics'}});
+ const raw=sqlite.prepare("SELECT value FROM settings WHERE key='calendarSources'").get().value;
+ const hash=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw))).toString('hex');
+ for(const [key,value] of [['calendarCache','old full history'],['calendarCacheConfig',hash],['calendarFetched',String(Math.floor(Date.now()/1000))]])sqlite.prepare('INSERT INTO settings(key,value) VALUES (?,?)').run(key,value);
+ let requests=0;t.mock.method(globalThis,'fetch',async()=>{requests++;return new Response('BEGIN:VCALENDAR\r\nEND:VCALENDAR');});
+ const response=await call('/api/calendar',{cookie});assert.equal(response.status,200);assert.match(await response.text(),/Display calendar/);assert.equal(requests,1);
 });
 test('hostile authenticated state cannot inject rendered IDs, child names or lesson attributes',async()=>{
  const {call,owner}=setup(),cookie=await owner();await call('/api/admin/seed',{cookie,body:{state:initial}});
