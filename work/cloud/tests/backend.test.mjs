@@ -131,10 +131,36 @@ test('invalid and oversized calendar feeds never replace a cached calendar',asyn
  const {call,owner,sqlite}=setup(),cookie=await owner();await call('/api/calendar-setting',{cookie,body:{url:'https://calendar.google.com/calendar/ical/example/private-token/basic.ics'}});
  let text='BEGIN:VCALENDAR\r\nEND:VCALENDAR';t.mock.method(globalThis,'fetch',async()=>new Response(text));
  assert.equal((await call('/api/calendar',{cookie})).status,200);
- for(const invalid of ['<html>Login</html>','BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nEND:VCALENDAR','x'.repeat(1024*1024+1)]){
+ for(const invalid of ['<html>Login</html>','BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nEND:VCALENDAR','x'.repeat(10*1024*1024+1)]){
   sqlite.prepare("UPDATE settings SET value='0' WHERE key='calendarFetched'").run();text=invalid;assert.equal((await call('/api/calendar',{cookie})).status,502);
   assert.equal(sqlite.prepare("SELECT value FROM settings WHERE key='calendarCache'").get().value,'BEGIN:VCALENDAR\r\nEND:VCALENDAR');
  }
+});
+test('multi-megabyte calendar caches use bounded UTF-8 chunks and remove obsolete chunks atomically',async(t)=>{
+ const {call,owner,sqlite}=setup(),cookie=await owner();await call('/api/calendar-setting',{cookie,body:{url:'https://calendar.google.com/calendar/ical/example/private-token/basic.ics'}});
+ const large='BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:large\r\nDTSTART:20261101T120000Z\r\nSUMMARY:Unicode history\r\nDESCRIPTION:'+('\u{1F916}\u00e9'.repeat(400000))+'\r\nEND:VEVENT\r\nEND:VCALENDAR';
+ assert.ok(Buffer.byteLength(large)>2000000);let text=large,requests=0;t.mock.method(globalThis,'fetch',async()=>{requests++;return new Response(text);});
+ assert.equal(await (await call('/api/calendar',{cookie})).text(),large);
+ const chunks=sqlite.prepare("SELECT key,value FROM settings WHERE key GLOB 'calendarCacheChunk:*'").all();assert.ok(chunks.length>4);for(const chunk of chunks){assert.ok(Buffer.byteLength(chunk.value)<=500000);assert.ok(!chunk.value.includes('\ufffd'));}
+ assert.equal(sqlite.prepare("SELECT value FROM settings WHERE key='calendarCache'").get(),undefined);
+ assert.equal(await (await call('/api/calendar',{cookie})).text(),large);assert.equal(requests,1);
+ sqlite.prepare("UPDATE settings SET value='0' WHERE key='calendarFetched'").run();text='BEGIN:VCALENDAR\r\nEND:VCALENDAR';
+ assert.equal(await (await call('/api/calendar',{cookie})).text(),text);assert.equal(sqlite.prepare("SELECT count(*) AS n FROM settings WHERE key GLOB 'calendarCacheChunk:*'").get().n,0);
+ assert.equal(sqlite.prepare("SELECT value FROM settings WHERE key='calendarCacheChunks'").get(),undefined);
+ sqlite.prepare("UPDATE settings SET value='0' WHERE key='calendarFetched'").run();text=large;await call('/api/calendar',{cookie});
+ await call('/api/calendar-setting',{cookie,body:{url:''}});assert.equal(sqlite.prepare("SELECT count(*) AS n FROM settings WHERE key LIKE 'calendarCache%' OR key='calendarFetched'").get().n,0);
+});
+test('an in-flight calendar fetch cannot restore a removed source or its cache',async(t)=>{
+ const {call,owner,sqlite}=setup(),cookie=await owner();await call('/api/calendar-setting',{cookie,body:{url:'https://calendar.google.com/calendar/ical/example/private-token/basic.ics'}});
+ t.mock.method(globalThis,'fetch',async()=>{assert.equal((await call('/api/calendar-setting',{cookie,body:{url:''}})).status,200);return new Response('BEGIN:VCALENDAR\r\nEND:VCALENDAR');});
+ const response=await call('/api/calendar',{cookie});assert.equal(response.status,409);
+ assert.equal(sqlite.prepare("SELECT count(*) AS n FROM settings WHERE key LIKE 'calendarCache%' OR key='calendarFetched'").get().n,0);assert.equal((await call('/api/calendar',{cookie})).status,404);
+});
+test('combined calendar downloads are capped at fourteen MiB before caching',async(t)=>{
+ const {call,owner,sqlite}=setup(),cookie=await owner();for(const id of ['one','two'])await call('/api/calendar-setting',{cookie,body:{action:'add',url:'https://calendar.google.com/calendar/ical/'+id+'/private-token/basic.ics',name:id}});
+ const text='BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:large\r\nDESCRIPTION:'+'x'.repeat(9*1024*1024)+'\r\nEND:VEVENT\r\nEND:VCALENDAR';
+ t.mock.method(globalThis,'fetch',async()=>new Response(text));const response=await call('/api/calendar',{cookie});assert.equal(response.status,502);assert.match((await response.json()).error,/14 MB/);
+ assert.equal(sqlite.prepare("SELECT count(*) AS n FROM settings WHERE key LIKE 'calendarCache%' OR key='calendarFetched'").get().n,0);
 });
 test('hostile authenticated state cannot inject rendered IDs, child names or lesson attributes',async()=>{
  const {call,owner}=setup(),cookie=await owner();await call('/api/admin/seed',{cookie,body:{state:initial}});

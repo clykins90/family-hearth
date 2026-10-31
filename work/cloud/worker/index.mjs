@@ -3,6 +3,9 @@ const COOKIE = '__Host-hearth';
 const SESSION_SECONDS = 60 * 60 * 24 * 14;
 const ITERATIONS = 100000;
 const MAX_BODY = 1024 * 1024;
+const MAX_CALENDAR_FEED = 10 * 1024 * 1024;
+const MAX_CALENDAR_TOTAL = 14 * 1024 * 1024;
+const CALENDAR_CHUNK_BYTES = 500000;
 const securityHeaders = {'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'",'Permissions-Policy':'geolocation=(), camera=(), microphone=()'};
 class HTTPError extends Error { constructor(status,message){super(message);this.status=status;} }
 const fail=(status,message)=>{throw new HTTPError(status,message);};
@@ -70,7 +73,7 @@ async function saveCalendarSources(env,sources){
  await env.DB.batch([
   query(env,'INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value','calendarSources',JSON.stringify(sources)),
   query(env,'INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value','calendarURL',sources[0]?.url||''),
-  query(env,"DELETE FROM settings WHERE key IN ('calendarCache','calendarFetched','calendarCacheConfig')")
+  query(env,"DELETE FROM settings WHERE key IN ('calendarCache','calendarFetched','calendarCacheConfig','calendarCacheChunks') OR key GLOB 'calendarCacheChunk:*'")
  ]);
 }
 // Keep complete components (including recurrence exceptions and nested alarms),
@@ -94,9 +97,9 @@ function calendarComponents(text){
  if(stack.length)fail(502,'Google Calendar returned an invalid calendar');return components;
 }
 function mergeCalendars(feeds){
- const parsed=feeds.map(calendarComponents);if(feeds.length===1)return feeds[0];
+ if(feeds.length===1){calendarComponents(feeds[0]);return feeds[0];}
  const seen=new Set(),output=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Hearth//Family calendar//EN','CALSCALE:GREGORIAN'];
- for(const components of parsed)for(const component of components){
+ for(const feed of feeds)for(const component of calendarComponents(feed)){
   const property=name=>{let depth=0;for(const line of component.lines){if(line.startsWith('BEGIN:'))depth++;else if(line.startsWith('END:'))depth--;else if(depth===1&&(line.startsWith(name+':')||line.startsWith(name+';')))return line.slice(line.indexOf(':')+1);}return '';};
   const uid=property(component.type==='VEVENT'?'UID':'TZID');
   const key=uid?component.type+'\0'+uid+'\0'+(component.type==='VEVENT'?property('RECURRENCE-ID'):''):null;
@@ -108,8 +111,30 @@ async function fetchCalendar(url){
  let response;try{response=await fetch(calendarURL(url),{redirect:'manual',signal:AbortSignal.timeout(10000)});}catch{fail(502,'Google Calendar is unavailable');}
  if(!response.ok)fail(502,'Google Calendar is unavailable');
  const reader=response.body?.getReader();if(!reader)fail(502,'Google Calendar returned an invalid calendar');
- const chunks=[];let size=0;try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>MAX_BODY){await reader.cancel();fail(502,'Google Calendar is too large to display');}chunks.push(value);}}catch(error){if(error instanceof HTTPError)throw error;fail(502,'Google Calendar is unavailable');}
+ const chunks=[];let size=0;try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>MAX_CALENDAR_FEED){await reader.cancel();fail(502,'Google Calendar exceeds the 10 MB feed limit');}chunks.push(value);}}catch(error){if(error instanceof HTTPError)throw error;fail(502,'Google Calendar is unavailable');}
  const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}return new TextDecoder().decode(bytes);
+}
+function calendarChunks(text){
+ const bytes=encoder.encode(text);if(bytes.byteLength>MAX_CALENDAR_TOTAL)fail(502,'Combined calendars exceed the 14 MB display limit');
+ const chunks=[],decoder=new TextDecoder();for(let start=0;start<bytes.length;){let end=Math.min(start+CALENDAR_CHUNK_BYTES,bytes.length);while(end<bytes.length&&(bytes[end]&0xc0)===0x80)end--;chunks.push(decoder.decode(bytes.subarray(start,end)));start=end;}return chunks;
+}
+async function readCalendarCache(env,config){
+ const {results}=await query(env,"SELECT key,value FROM settings WHERE key IN ('calendarCache','calendarFetched','calendarCacheConfig','calendarCacheChunks') OR key GLOB 'calendarCacheChunk:*'").all();
+ const values=new Map(results.map(row=>[row.key,row.value]));if(values.get('calendarCacheConfig')!==config||Number(values.get('calendarFetched')||0)<now()-300)return null;
+ if(!values.has('calendarCacheChunks'))return values.get('calendarCache')||null;
+ const count=Number(values.get('calendarCacheChunks'));if(!Number.isInteger(count)||count<1||count>Math.ceil(MAX_CALENDAR_TOTAL/CALENDAR_CHUNK_BYTES)+1)return null;
+ const chunks=[];for(let i=0;i<count;i++){const chunk=values.get('calendarCacheChunk:'+i);if(typeof chunk!=='string')return null;chunks.push(chunk);}return chunks.join('');
+}
+async function writeCalendarCache(env,sources,config,ics){
+ const chunks=calendarChunks(ics),expected=sources[0]?.id==='legacy'?sources[0].url:JSON.stringify(sources);
+ // D1 runs this batch atomically. Every statement checks the source snapshot so
+ // a completed fetch cannot resurrect a calendar removed while it was loading.
+ const condition="COALESCE((SELECT value FROM settings WHERE key='calendarSources'),(SELECT value FROM settings WHERE key='calendarURL'),'')=?";
+ const statements=[query(env,"DELETE FROM settings WHERE (key IN ('calendarCache','calendarFetched','calendarCacheConfig','calendarCacheChunks') OR key GLOB 'calendarCacheChunk:*') AND "+condition,expected)];
+ const put=(key,value)=>statements.push(query(env,'INSERT INTO settings(key,value) SELECT ?,? WHERE '+condition+' ON CONFLICT(key) DO UPDATE SET value=excluded.value',key,value,expected));
+ if(chunks.length===1)put('calendarCache',chunks[0]);else{for(let i=0;i<chunks.length;i++)put('calendarCacheChunk:'+i,chunks[i]);put('calendarCacheChunks',String(chunks.length));}
+ put('calendarCacheConfig',config);put('calendarFetched',String(now()));
+ const results=await env.DB.batch(statements);if(!results.at(-1).meta.changes)fail(409,'Calendar settings changed. Refresh to load the updated calendars.');
 }
 async function releaseAsset(request,env,path,manifest=false){
  if(!env.ASSETS)fail(404,'No Hearth update is published');const asset=await env.ASSETS.fetch(new Request(new URL(path,request.url),{method:'GET'}));
@@ -185,15 +210,10 @@ async function route(request,env){const url=new URL(request.url),path=url.pathna
  }
  if(path==='/api/calendar'&&method==='GET'){
   const sources=await calendarSources(env);if(!sources.length)fail(404,'Connect a Google Calendar first');
-  const config=await digest(JSON.stringify(sources));let ics=await setting(env,'calendarCache');
-  if(!ics||await setting(env,'calendarCacheConfig')!==config||Number(await setting(env,'calendarFetched'))<now()-300){
-   ics=mergeCalendars(await Promise.all(sources.map(source=>fetchCalendar(source.url))));
-   if(encoder.encode(ics).byteLength>MAX_BODY)fail(502,'Combined calendars are too large to display');
-   await env.DB.batch([
-    query(env,'INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value','calendarCache',ics),
-    query(env,'INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value','calendarFetched',String(now())),
-    query(env,'INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value','calendarCacheConfig',config)
-   ]);
+  const config=await digest(JSON.stringify(sources));let ics=await readCalendarCache(env,config);
+  if(!ics){
+   const feeds=[];let total=0;for(const source of sources){const feed=await fetchCalendar(source.url);total+=encoder.encode(feed).byteLength;if(total>MAX_CALENDAR_TOTAL)fail(502,'Combined calendars exceed the 14 MB display limit');feeds.push(feed);}
+   ics=mergeCalendars(feeds);await writeCalendarCache(env,sources,config,ics);
   }
   return new Response(ics,{headers:{...securityHeaders,'Content-Type':'text/calendar; charset=utf-8'}});
  }
