@@ -1,5 +1,5 @@
 {
-  "tag": "frame-assets-42",
+  "tag": "frame-assets-46",
   "files": [
     {
       "name": "hearth-10.apk",
@@ -167,8 +167,18 @@
       "size": 173173
     },
     {
+      "name": "hearth-46.apk",
+      "sha256": "406c9d2297ad40172142ef8058c2906dac6f5bb1c4bd9a486e70c35a7375ca47",
+      "size": 493189
+    },
+    {
+      "name": "hearth-47.apk",
+      "sha256": "00882d0156ce65048e782d0db2584f8e19c58b3d7ff6a9fe60f5ffbd5779e693",
+      "size": 489093
+    },
+    {
       "name": "latest.json",
-      "sha256": "15119f6eb923ac70f0c2d9bb8b14e3003bbd6dce9705cfa2249480d80b0458f1",
+      "sha256": "a5216c9fbe4e9fac05e365fd371845000c686c6af2d27c880a4b8955cfc79f66",
       "size": 1065
     }
   ]

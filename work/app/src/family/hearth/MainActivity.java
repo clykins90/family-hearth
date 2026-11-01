@@ -24,9 +24,10 @@ public class MainActivity extends Activity {
  private android.webkit.ValueCallback<android.net.Uri[]> fileCallback;
  public void onCreate(Bundle b) {
   super.onCreate(b);
+  if(getPreferences(0).contains("screenOrientation"))setRequestedOrientation(getPreferences(0).getInt("screenOrientation",0));
   screenLocked=getPreferences(0).getBoolean("screenLocked",false);
   getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-  getWindow().getDecorView().setSystemUiVisibility(5894);
+  restoreFullscreen();
   // Retire the old universal LAN link once. The dashboard key never leaves localhost.
   token=getPreferences(0).getString("token",null);
   photoToken=getPreferences(0).getString("photoToken",null);
@@ -46,9 +47,29 @@ public class MainActivity extends Activity {
   });
   setContentView(web); web.loadUrl("http://127.0.0.1:8765/#"+token);
  }
+ // Android may clear immersive mode while Settings, the lock screen, or a picker owns focus.
+ private void restoreFullscreen(){
+  getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+  getWindow().getDecorView().setSystemUiVisibility(
+   View.SYSTEM_UI_FLAG_LAYOUT_STABLE|View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION|
+   View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|
+   View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+ }
+ @Override protected void onResume(){super.onResume();restoreFullscreen();}
+ @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(focused)restoreFullscreen();}
+ @Override public void onConfigurationChanged(android.content.res.Configuration config){super.onConfigurationChanged(config);restoreFullscreen();}
  protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==42&&fileCallback!=null){fileCallback.onReceiveValue(android.webkit.WebChromeClient.FileChooserParams.parseResult(result,data));fileCallback=null;}}
  public void onBackPressed(){if(!screenLocked&&web!=null)web.evaluateJavascript("go('today')",null);}
  public boolean dispatchTouchEvent(android.view.MotionEvent event){if(screenLocked){if(event.getAction()==android.view.MotionEvent.ACTION_DOWN&&web!=null)web.evaluateJavascript("if(typeof wakeDisplay==='function')wakeDisplay()",null);return true;}return super.dispatchTouchEvent(event);}
+ private void rotateScreen(){
+  int rotation=getWindowManager().getDefaultDisplay().getRotation();
+  boolean portrait=getResources().getConfiguration().orientation==android.content.res.Configuration.ORIENTATION_PORTRAIT;
+  boolean naturalPortrait=(rotation%2==0)==portrait;
+  int[] orientations=naturalPortrait?new int[]{1,0,9,8}:new int[]{0,1,8,9};
+  int next=orientations[(rotation+1)%4];
+  getPreferences(0).edit().putInt("screenOrientation",next).apply();
+  setRequestedOrientation(next);
+ }
  private void applyLockIndicator(){if(web!=null)web.evaluateJavascript("document.body.classList.toggle('screen-locked',"+screenLocked+")",null);}
  private void applyCloudIndicator(){
   if(web==null||server==null)return;
@@ -282,6 +303,7 @@ public class MainActivity extends Activity {
    File photos=new File(getFilesDir(),"photos");photos.mkdirs();
    if(path.equals("/api/photos")){JSONArray a=new JSONArray();String[] names=photos.list();if(names!=null){Arrays.sort(names);for(String n:names)if(n.endsWith(".jpg"))a.put(n);}return json(a);}
    if(path.startsWith("/photo/")){String name=path.substring(7);if(!name.matches("[a-f0-9-]+\\.jpg"))return error(Response.Status.BAD_REQUEST,"Invalid photo");File photo=new File(photos,name);if(req.getMethod()==Method.POST){if(!photo.delete())return error(Response.Status.NOT_FOUND,"Photo not found");return json("{}");}return newFixedLengthResponse(Response.Status.OK,"image/jpeg",new FileInputStream(photo),photo.length());}
+   if(path.equals("/api/rotate-screen")&&req.getMethod()==Method.POST){if(!admin||!local)return error(Response.Status.FORBIDDEN,"Open this on the frame.");if(screenLocked)return error(Response.Status.FORBIDDEN,"Unlock the frame before rotating it.");runOnUiThread(()->rotateScreen());return json("{}");}
    if(path.equals("/api/android-settings")&&req.getMethod()==Method.POST){if(!req.getRemoteIpAddress().equals("127.0.0.1"))return error(Response.Status.FORBIDDEN,"Open this on the frame.");runOnUiThread(()->startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS)));return json("{}");}
    if(path.equals("/api/frameo")&&req.getMethod()==Method.POST){if(!req.getRemoteIpAddress().equals("127.0.0.1"))return error(Response.Status.FORBIDDEN,"Open this on the frame.");runOnUiThread(()->{Intent i=getPackageManager().getLaunchIntentForPackage("net.frameo.frame");if(i!=null)startActivity(i);});return json("{}");}
    return error(Response.Status.NOT_FOUND,"Not found");
