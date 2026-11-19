@@ -6,6 +6,7 @@ final class StatePolicy {
  static boolean id(Object v){return v instanceof String&&((String)v).matches("[A-Za-z0-9_-]{1,120}");}
  static boolean child(Object v){return v instanceof String&&((String)v).matches("[\\p{L}\\p{M}\\p{N} _-]{1,50}");}
  static boolean date(Object v){return v instanceof String&&(((String)v).isEmpty()||((String)v).matches("[0-9]{4}-[0-9]{2}-[0-9]{2}"));}
+ static boolean calendarDate(Object v){if(!date(v)||((String)v).isEmpty())return false;try{java.time.LocalDate.parse((String)v);return true;}catch(java.time.format.DateTimeParseException e){return false;}}
  static boolean number(Object v){return v instanceof Number&&Double.isFinite(((Number)v).doubleValue());}
  static boolean integer(Object v){return number(v)&&((Number)v).doubleValue()==Math.rint(((Number)v).doubleValue());}
  static void inspect(Object v,int depth,int[] nodes){require(++nodes[0]<=50000&&depth<=16);if(v instanceof Map){for(Object k:((Map<?,?>)v).keySet()){require(!Arrays.asList("__proto__","constructor","prototype").contains(k));inspect(((Map<?,?>)v).get(k),depth+1,nodes);}}else if(v instanceof List)for(Object item:(List<?>)v)inspect(item,depth+1,nodes);}
@@ -21,10 +22,16 @@ final class StatePolicy {
   inspect(state,0,new int[]{0});Object version=state.get("version");require(integer(version)&&((Number)version).doubleValue()>=0&&((Number)version).doubleValue()<9007199254740991d);
   for(String key:new String[]{"tasks","children","lessons"})require(state.get(key) instanceof List);
   List<?> children=(List<?>)state.get("children");require(children.size()<=20);for(Object c:children)require(child(c));
-  for(String key:new String[]{"tasks","lessons","shopping","parentTodos","kudos","notes","homeLayout","schoolBreaks"}){
-   if(!state.containsKey(key))continue;Object value=state.get(key);require(value instanceof List);List<?> list=(List<?>)value;require(list.size()<=(key.equals("notes")||key.equals("homeLayout")?100:2000));Set<Object> ids=new HashSet<>();
+  for(String key:new String[]{"tasks","lessons","shopping","parentTodos","kudos","notes","homeLayout","schoolBreaks","maintenance"}){
+   if(!state.containsKey(key))continue;Object value=state.get(key);require(value instanceof List);List<?> list=(List<?>)value;require(list.size()<=(key.equals("notes")||key.equals("homeLayout")||key.equals("maintenance")?100:2000));Set<Object> ids=new HashSet<>();
    for(Object obj:list){require(obj instanceof Map);Map<?,?> item=(Map<?,?>)obj;require(id(item.get("id"))&&ids.add(item.get("id")));fields(item);
-    if(key.equals("schoolBreaks")){for(String field:new String[]{"start","end"}){Object schoolDate=item.get(field);require(schoolDate instanceof String && ((String)schoolDate).matches("[0-9]{4}-[0-9]{2}-[0-9]{2}"));try{java.time.LocalDate.parse((String)schoolDate);}catch(Exception e){require(false);}}require(((String)item.get("start")).compareTo((String)item.get("end"))<=0);}
+    if(key.equals("schoolBreaks"))require(calendarDate(item.get("start"))&&calendarDate(item.get("end"))&&((String)item.get("start")).compareTo((String)item.get("end"))<=0);
+    if(key.equals("maintenance")){
+     Object title=item.get("title"),interval=item.get("interval"),last=item.get("lastCompleted");
+     require(title instanceof String&&!((String)title).trim().isEmpty()&&((String)title).length()<=120);
+     require(Arrays.asList("days","weeks","months").contains(item.get("unit"))&&integer(interval)&&((Number)interval).intValue()>=1&&((Number)interval).doubleValue()<=3650);
+     require(calendarDate(item.get("firstDue"))&&(!item.containsKey("lastCompleted")||"".equals(last)||calendarDate(last)));
+    }
     if(key.equals("notes"))require(item.get("text") instanceof String);
     if(key.equals("lessons")){Object time=item.get("time"),minutes=item.get("minutes"),days=item.get("days");require(time instanceof String&&((String)time).matches("([01][0-9]|2[0-3]):[0-5][0-9]")&&integer(minutes)&&((Number)minutes).doubleValue()>=1&&((Number)minutes).doubleValue()<=1440&&days instanceof List&&((List<?>)days).size()<=7);for(Object d:(List<?>)days)require(integer(d)&&((Number)d).doubleValue()>=0&&((Number)d).doubleValue()<=6);}
    }

@@ -97,6 +97,7 @@ test('adding calendars preserves legacy Family, exposes no feed secrets, and rem
  await call('/api/calendar-setting',{cookie,body:{action:'remove',id:result.calendars[1].id}});
  assert.equal((await (await call('/api/device',{cookie})).json()).calendarConnected,false);assert.equal((await call('/api/calendar',{cookie})).status,404);
 });
+const currentCalendarDate=()=>new Date().toISOString().slice(0,10).replaceAll('-','');
 test('multiple calendars merge timezones, recurring masters, exceptions and duplicate invitations',async(t)=>{
  const {call,owner,sqlite}=setup(),cookie=await owner();
  const urls=['family','personal'].map(id=>'https://calendar.google.com/calendar/ical/'+id+'/private-example/basic.ics');
@@ -104,7 +105,7 @@ test('multiple calendars merge timezones, recurring masters, exceptions and dupl
  const timezone='BEGIN:VTIMEZONE\r\nTZID:America/Denver\r\nBEGIN:STANDARD\r\nDTSTART:19701101T020000\r\nTZOFFSETFROM:-0600\r\nTZOFFSETTO:-0700\r\nEND:STANDARD\r\nEND:VTIMEZONE';
  const master='BEGIN:VEVENT\r\nUID:shared\r\nDTSTART;TZID=America/Denver:20261101T120000\r\nDTEND;TZID=America/Denver:20261101T130000\r\nRRULE:FREQ=WEEKLY;COUNT=3\r\nSUMMARY:Family \r\n dinner\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\nEND:VEVENT';
  const exception='BEGIN:VEVENT\r\nUID:shared\r\nRECURRENCE-ID;TZID=America/Denver:20261108T120000\r\nDTSTART;TZID=America/Denver:20261108T140000\r\nSUMMARY:Later dinner\r\nEND:VEVENT';
- const personal='BEGIN:VEVENT\r\nUID:personal\r\nDTSTART:20261102T120000Z\r\nSUMMARY:Appointment\r\nEND:VEVENT';
+ const personal='BEGIN:VEVENT\r\nUID:personal\r\nDTSTART:'+currentCalendarDate()+'T120000Z\r\nSUMMARY:Appointment\r\nEND:VEVENT';
  const wrap=parts=>'BEGIN:VCALENDAR\r\nVERSION:2.0\r\n'+parts.join('\r\n')+'\r\nEND:VCALENDAR\r\n';
  let requests=0;t.mock.method(globalThis,'fetch',async url=>{requests++;return new Response(url===urls[0]?wrap([timezone,master,exception]):wrap([timezone,master,exception,personal]));});
  const response=await call('/api/calendar',{cookie});assert.equal(response.status,200);const merged=await response.text();
@@ -138,7 +139,7 @@ test('invalid and oversized calendar feeds never replace a cached calendar',asyn
 });
 test('multi-megabyte calendar caches use bounded UTF-8 chunks and remove obsolete chunks atomically',async(t)=>{
  const {call,owner,sqlite}=setup(),cookie=await owner();await call('/api/calendar-setting',{cookie,body:{url:'https://calendar.google.com/calendar/ical/example/private-token/basic.ics'}});
- const large='BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:large\r\nDTSTART:20261101T120000Z\r\nSUMMARY:'+('\u{1F916}\u00e9'.repeat(400000))+'\r\nEND:VEVENT\r\nEND:VCALENDAR';
+ const large='BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:large\r\nDTSTART:'+currentCalendarDate()+'T120000Z\r\nSUMMARY:'+('\u{1F916}\u00e9'.repeat(400000))+'\r\nEND:VEVENT\r\nEND:VCALENDAR';
  assert.ok(Buffer.byteLength(large)>2000000);let text=large,requests=0;t.mock.method(globalThis,'fetch',async()=>{requests++;return new Response(text);});
  assert.equal(await (await call('/api/calendar',{cookie})).text(),compactCalendar(large));
  const chunks=sqlite.prepare("SELECT key,value FROM settings WHERE key GLOB 'calendarCacheChunk:*'").all();assert.ok(chunks.length>4);for(const chunk of chunks){assert.ok(Buffer.byteLength(chunk.value)<=500000);assert.ok(!chunk.value.includes('\ufffd'));}
@@ -155,7 +156,7 @@ test('migrated legacy Family plus personal calendar can publish and reuse a larg
  const family='https://calendar.google.com/calendar/ical/family/private-family/basic.ics',personal='https://calendar.google.com/calendar/ical/personal/private-personal/basic.ics';
  sqlite.prepare('INSERT INTO settings(key,value) VALUES (?,?)').run('calendarURL',family);
  const added=await call('/api/calendar-setting',{cookie,body:{action:'add',url:personal,name:'Court'}});assert.equal(added.status,200);assert.equal((await added.json()).calendars[0].id,'legacy');
- let requests=0;t.mock.method(globalThis,'fetch',async url=>{requests++;return new Response(url===family?'BEGIN:VCALENDAR\r\nEND:VCALENDAR':'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:personal\r\nDTSTART:20261101T120000Z\r\nSUMMARY:Personal event'+'x'.repeat(2200000)+'\r\nEND:VEVENT\r\nEND:VCALENDAR');});
+ let requests=0;t.mock.method(globalThis,'fetch',async url=>{requests++;return new Response(url===family?'BEGIN:VCALENDAR\r\nEND:VCALENDAR':'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:personal\r\nDTSTART:'+currentCalendarDate()+'T120000Z\r\nSUMMARY:Personal event'+'x'.repeat(2200000)+'\r\nEND:VEVENT\r\nEND:VCALENDAR');});
  const response=await call('/api/calendar',{cookie});assert.equal(response.status,200);const text=await response.text();assert.ok(text.includes('SUMMARY:Personal event'));assert.ok(Buffer.byteLength(text)>2000000);
  assert.equal(await (await call('/api/calendar',{cookie})).text(),text);assert.equal(requests,2);assert.ok(sqlite.prepare("SELECT count(*) AS n FROM settings WHERE key GLOB 'calendarCacheChunk:*'").get().n>4);
 });
@@ -332,3 +333,17 @@ test('legacy completed to-dos stay undated and agent completion gets canonical t
  for(const timestamp of [0,-1,1.5,'123',null,1e15+1]){const invalid=structuredClone(state);invalid.parentTodos[0].completedAt=timestamp;assert.equal((await call('/api/state',{cookie:agentCookie,body:invalid})).status,400);}
 });
 test('school days off validate real inclusive date ranges and survive shared saves',async()=>{const {call,owner}=setup(),cookie=await owner();await call('/api/admin/seed',{cookie,body:{state:initial}});let state=await (await call('/api/state',{cookie})).json();state.schoolBreaks=[{id:'winter',title:'Winter break',start:'2026-12-21',end:'2027-01-01'}];const saved=await call('/api/state',{cookie,body:state});assert.equal(saved.status,200);state=await saved.json();assert.equal(state.schoolBreaks[0].end,'2027-01-01');for(const patch of [{start:'2026-02-30'},{end:'2026-01-01'},{start:'bad'},{id:'bad\"'}]){const bad=structuredClone(state);Object.assign(bad.schoolBreaks[0],patch);assert.equal((await call('/api/state',{cookie,body:bad})).status,400);}});
+
+test('maintenance is shared with paired frames and rejects invalid intervals and calendar dates',async()=>{
+ const {call,owner}=setup(),cookie=await owner();
+ await call('/api/admin/seed',{cookie,body:{state:initial}});
+ const {token}=await (await call('/api/admin/devices',{cookie,body:{name:'Fixture frame'}})).json();
+ const task={id:'carpet',title:'Wash carpets',interval:6,unit:'months',firstDue:'2026-11-19',lastCompleted:'2026-11-19'};
+ for(const change of [{interval:0},{interval:1.5},{unit:'years'},{title:''},{firstDue:'2026-02-30'},{lastCompleted:'2027-02-29'}]){
+  const r=await call('/api/state',{cookie,body:{...initial,maintenance:[{...task,...change}]}});
+  assert.equal(r.status,400);
+ }
+ assert.equal((await call('/api/state',{cookie,body:{...initial,maintenance:[task]}})).status,200);
+ const shared=await (await call('/api/state',{token})).json();
+ assert.deepEqual(shared.maintenance,[task]);
+});

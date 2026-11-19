@@ -4,3 +4,21 @@
 @media(max-width:650px){nav button .nav-label{font-size:11px;line-height:1.2}nav button .nav-icon{font-size:19px}nav{scrollbar-width:thin}nav button{flex-shrink:0}}
 .todo-tabs{display:flex;gap:8px;margin:0 0 16px;flex-wrap:wrap}.todo-tabs button{display:flex;gap:10px;align-items:center}.todo-tabs button span{font-size:12px;border-radius:20px;background:#ffffff40;padding:3px 8px}.todo-tabs .quiet span{background:#dce4d6}.todo-completed-time{font-size:13px;color:#58704e;margin-top:5px}
 .compact-chores{padding:10px!important;display:flex;flex-direction:column;gap:8px;height:100%;overflow:auto}.compact-chores .compact-kid{flex-shrink:0;margin:0;border-radius:16px}.compact-kid-toggle{display:flex;align-items:center;gap:10px;width:100%;min-height:52px;text-align:left;border-radius:0;background:var(--kid-soft);color:var(--kid-ink);padding:6px 10px}.compact-kid-toggle .character{width:38px;min-width:38px;margin:0}.compact-kid-name{flex:1;font-family:Georgia,serif;font-size:23px}.compact-kid-name small{display:block;font:11px system-ui,sans-serif;margin-top:2px}.compact-kid-action{font:600 13px system-ui,sans-serif;white-space:nowrap}.compact-kid-progress{padding:3px 10px 5px}.compact-kid-progress .power-meter{height:10px}.compact-kid .kid-tasks{padding:0 10px 4px;flex:none}.compact-kid .kid-tasks .row{min-height:44px;padding:1px 0;gap:10px}.compact-kid .kid-tasks .check{width:42px;height:42px;min-width:42px;min-height:42px}.compact-kid .kid-tasks .empty{min-height:44px}.compact-kid .kid-tasks .row-title{font-size:16px}.compact-kudos{font-size:13px;color:var(--kid-ink);padding:8px 0}.school-days-off h2{margin-bottom:6px}.school-days-off p{margin:0}.home-widget[data-home-widget="kids-chores"]{overflow:hidden}
+
+.school-subjects{padding-inline-start:20px}
+.schedule .day h3{margin-top:0}
+.school-subjects .lesson{padding:8px 10px;margin:8px 0}
+.today-subjects li+li{margin-top:.5em}
+.maintenance-due.due{color:#9d5c45}
+.maintenance-actions{display:flex;gap:8px;flex-wrap:wrap}
+@media(max-width:650px){.maintenance-row{flex-wrap:wrap}.maintenance-actions{flex-basis:100%;justify-content:flex-end}}
+
+.photo-stage{position:relative;overflow:hidden;height:210px;background:#171d18;border-radius:16px}
+.photo-stage img,.slideshow img[data-photo-angle]{position:absolute;left:50%;top:50%;height:auto;width:auto;max-width:none;max-height:none}
+.photo-stage img:not([style]),.slideshow img[data-photo-angle]:not([style]){visibility:hidden}
+.photo-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:8px}
+.photo-actions button{position:static}
+.rotation-preview{height:min(38vh,280px)}
+#photo-angle{padding-inline:0}
+#frame-orientation{width:auto;max-width:100%}
+@media(max-width:650px){.photo-stage:not(.rotation-preview){height:170px}}

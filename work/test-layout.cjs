@@ -9,4 +9,15 @@ run('homeLayoutDraft=normalizeHomeLayout([])');assert.equal(run("applyHomeLayout
 assert.equal(run("homeLayoutBoxValid({id:'school',x:10,y:0,w:4,h:6})"),false);assert.equal(run("homeLayoutBoxValid({id:'school',x:0,y:0,w:3,h:3})"),true);
 ctx.state.notes=[{id:'evil',text:'<script>alert(1)</script>',color:'mint',size:'large'}];assert(run('gridHomeView()').includes('&lt;script&gt;'));assert(!run('gridHomeView()').includes('<script>'));
 ctx.mutate=async fn=>{fn(ctx.state);return true;};ctx.state.homeLayout=[{id:'future-widget',x:0,y:100,w:2,h:2,unknown:true},{id:'kid-winslow',x:0,y:0,w:6,h:9,keep:'yes'}];run('homeLayoutDraft=normalizeHomeLayout(state.homeLayout)');
-(async()=>{await run('saveHomeLayout()');assert(ctx.state.homeLayout.some(b=>b.id==='future-widget'&&b.unknown));assert.equal(ctx.state.homeLayout.find(b=>b.id==='kid-winslow').keep,'yes');console.log('PASS: defaults, saved layout repair, note placement, collision rejection, bounds, escaping, and unknown-state preservation.');})().catch(e=>{console.error(e);process.exitCode=1;});
+(async()=>{await run('saveHomeLayout()');assert(ctx.state.homeLayout.some(b=>b.id==='future-widget'&&b.unknown));assert.equal(ctx.state.homeLayout.find(b=>b.id==='kid-winslow').keep,'yes');
+  run('homeLayoutDraft=normalizeHomeLayout(state.homeLayout,homeWidgetDefinitions(),true);homeLayoutSelected="calendar";hideHomeLayoutWidget();addHomeLayoutWidget("maintenance")');
+  assert(run('homeLayoutDraft.find(b=>b.id==="calendar").hidden'));
+  assert.equal(run('homeLayoutDraft.find(b=>b.id==="maintenance").hidden'),false);
+  assert(run('applyHomeLayoutBox({id:"maintenance",x:6,y:9,w:3,h:3})'));
+  await run('saveHomeLayout()');
+  assert.equal(run('normalizeHomeLayout(state.homeLayout).some(b=>b.id==="calendar")'),false);
+  assert.equal(run('normalizeHomeLayout(state.homeLayout).find(b=>b.id==="maintenance").w'),3);
+  run('homeLayoutDraft=normalizeHomeLayout(state.homeLayout,homeWidgetDefinitions(),true);addHomeLayoutWidget("calendar")');
+  assert.equal(run('homeLayoutDraft.find(b=>b.id==="calendar").hidden'),false);
+  
+console.log('PASS: defaults, saved layout repair, note placement, collision rejection, bounds, escaping, and unknown-state preservation.');})().catch(e=>{console.error(e);process.exitCode=1;});
