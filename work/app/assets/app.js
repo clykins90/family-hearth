@@ -81,7 +81,22 @@ function cloudParentLink(label='Open online parent page'){const url=cloudParentU
 function cloudSyncMarkup(){return `<p class="${device.cloudOnline?'muted':'notice'}" role="status">${device.cloudOnline?'Connected · family changes sync about every 10 seconds.':esc(device.cloudError||'Offline — showing saved data. Changes are unavailable until the frame reconnects.')}</p>`;}
 function cloudSettingsView(){return `<div class="settings-layout"><section class="card"><h2>Connect from anywhere</h2><p class="muted">Open your family’s online page on your phone and sign in. Bookmark it or add it to your home screen.</p>${cloudParentLink()}<p class="muted">${esc(cloudParentUrl())}</p>${cloudSyncMarkup()}<p class="muted">On the frame, scan this page’s QR code with your phone.</p></section><section class="card" id="photo-upload-settings"><h2>Photos on the frame</h2><p class="muted">Photos stay on this frame. To add photos, connect your phone to the same home Wi-Fi and use the upload link below. Review or remove existing photos on the frame.</p>${(device.urls||[]).map(u=>`<a class="link" href="${esc(u)}">${esc(u)}</a>`).join('')||'<p class="muted">Finding the frame’s Wi-Fi address…</p>'}<div class="notice">This private link only uploads photos. It does not provide dashboard access or let anyone view or delete existing photos.</div><button class="quiet" onclick="go('photos')">Manage local photos</button></section><section class="card"><h2>Google Calendar & frame lock</h2><p class="muted">${device.calendarConnected?'Google Calendar is connected.':'Google Calendar is not connected yet.'} Manage the calendar connection and lock or unlock frame touches from your online parent page. The frame receives lock changes when its online connection is available.</p>${cloudParentLink('Sign in for calendar & lock controls')}</section><section class="card"><h2>Your family’s data</h2><p class="muted">Lists, school subjects, kudos, notes, and home layout sync through your online service. This frame keeps a saved copy for viewing offline. Photos stay on the frame and are not included in exports.</p><button class="quiet" onclick="exportData()">Export lists & schedule</button>${frameControlsView()}</section></div>`;}
 function schoolDay(day){const lessons=lessonRows(day);return `<section class="day"><h3>${dayNames[day]}</h3>${lessons.length?`<ul class="school-subjects">${lessons.map(l=>`<li class="lesson"><strong>${esc(l.subject)}</strong>${l.note?`<div class="muted">${esc(l.note)}</div>`:''}<button class="quiet small" onclick="editLesson('${l.id}')">Edit</button></li>`).join('')}</ul>`:'<div class="empty">An open day.</div>'}</section>`;}
-function openForm(html,submit){$('#fields').innerHTML=html;$('#form').onsubmit=async e=>{e.preventDefault();let button=e.submitter;button.disabled=true;try{if(await submit(new FormData(e.target)))$('#modal').close();}catch(err){toast(err.message);}finally{button.disabled=false;}};$('#modal').showModal();}
+function openForm(html,submit){
+ const form=$('#form');
+ $('#fields').innerHTML=html;
+ form.querySelector('[type="submit"]').hidden=!submit;
+ form.querySelector('.actions > [type="button"]').textContent=submit?'Cancel':'Close';
+ form.onsubmit=async e=>{
+  e.preventDefault();
+  if(!submit)return;
+  const button=e.submitter;
+  button.disabled=true;
+  try{if(await submit(new FormData(e.target)))$('#modal').close();}
+  catch(err){toast(err.message);}
+  finally{button.disabled=false;}
+ };
+ $('#modal').showModal();
+}
 function editTask(id){const base=state.tasks.find(t=>t.id===id)||{type:'chore',child:'Winslow',title:''};const override=(state.choreOverrides||{})[today+'/'+id],t=override?{...base,...override}:base;openForm(`<h2>${id?'Edit':'Add'} chore</h2><label>What needs doing?</label><input name="title" value="${esc(t.title)}" required maxlength="120"><label>For</label><select name="child">${state.children.map(k=>`<option ${t.child===k?'selected':''}>${k}</option>`).join('')}</select><label class="checkbox-label"><input type="checkbox" name="todayOnly" ${base.date||override?'checked':''}>Today only</label><p class="muted">Leave unchecked for the daily default. A today-only change to a daily chore returns to its normal version tomorrow.</p>${id?`<p><button type="button" class="danger small" onclick="removeTask('${id}')">Delete chore</button></p>`:''}`,f=>mutate(s=>{const title=f.get('title').trim();if(!title)throw Error('Please enter a chore.');const onlyToday=f.has('todayOnly'),child=f.get('child');if(id){const previous=s.tasks.find(t=>t.id===id);const previousChild=s.choreOverrides[today+'/'+id]?.child||previous?.child;if(previousChild!==child)delete s.checks[today+'/'+id];}if(id&&onlyToday&&!base.date){s.choreOverrides[today+'/'+id]={title,child};return;}const next={...base,id:id||uid(),type:'chore',title,child};if(onlyToday)next.date=today;else delete next.date;if(id){s.tasks=s.tasks.map(x=>x.id===id?next:x);delete s.choreOverrides[today+'/'+id];}else s.tasks.push(next);}));}
 async function removeTask(id){const base=state.tasks.find(t=>t.id===id),onlyToday=!!document.querySelector('#form [name="todayOnly"]')?.checked;if(!base)return;if(!confirm(onlyToday?'Remove this chore for today only?':'Delete this chore from the daily default?'))return;const ok=await mutate(s=>{if(onlyToday&&!base.date)s.choreOverrides[today+'/'+id]={hidden:true};else{s.tasks=s.tasks.filter(t=>t.id!==id);delete s.choreOverrides[today+'/'+id];}});if(ok)$('#modal').close();}
 function editLesson(id){
@@ -115,7 +130,21 @@ async function loadCalendar(showToast=false){
  calendarPending=pending;return pending;
 }
 function parseCalendar(text){const root=new ICAL.Component(ICAL.parse(text));for(const tz of root.getAllSubcomponents('vtimezone')){const id=tz.getFirstPropertyValue('tzid');ICAL.TimezoneService.register(id,new ICAL.Timezone({component:tz,tzid:id}));}const comps=root.getAllSubcomponents('vevent'),exceptions={};for(const c of comps){if(c.hasProperty('recurrence-id'))(exceptions[c.getFirstPropertyValue('uid')]??=[]).push(c);}let result=[];const min=new Date();min.setHours(0,0,0,0);min.setDate(min.getDate()-7);const max=new Date(min);max.setDate(max.getDate()+49);for(const c of comps){if(c.hasProperty('recurrence-id')||c.getFirstPropertyValue('status')==='CANCELLED')continue;const e=new ICAL.Event(c);for(const ex of exceptions[e.uid]||[])e.relateException(new ICAL.Event(ex));const add=(st,en,item)=>{if(item.component.getFirstPropertyValue('status')==='CANCELLED')return;let a=st.toJSDate(),b=en.toJSDate();if(b<=a)b=new Date(a.getTime()+(st.isDate?86400000:60000));if(a<max&&b>min)result.push({start:a,end:b,title:item.summary||'Family event',allDay:st.isDate});};if(e.isRecurring()){const iter=e.iterator();let next,n=0;while((next=iter.next())&&n++<50000){if(next.toJSDate()>max)break;const d=e.getOccurrenceDetails(next);add(d.startDate,d.endDate,d.item);}}else add(e.startDate,e.endDate,e);}return result.sort((a,b)=>a.start-b.start);}
-function renderSettingsQr(){const phoneUrl=cloudParentUrl()||device.urls?.[0];if(!phoneUrl)return;const qr=qrcode(0,'M');qr.addData(phoneUrl);qr.make();const box=document.createElement('div');box.innerHTML=qr.createSvgTag({cellSize:4,margin:12,scalable:false});box.setAttribute('aria-label','Scan to connect your phone');$('#content .card')?.append(box);if(device.cloudManaged&&device.urls?.[0]){const photoQr=qrcode(0,'M');photoQr.addData(device.urls[0]);photoQr.make();const photoBox=document.createElement('div');photoBox.innerHTML=photoQr.createSvgTag({cellSize:4,margin:12,scalable:false});photoBox.setAttribute('aria-label','Scan to upload photos on home Wi-Fi');$('#photo-upload-settings')?.append(photoBox);}}
+function qrMarkup(url){
+ const qr=qrcode(0,'M');qr.addData(url);qr.make();
+ return qr.createSvgTag({cellSize:4,margin:12,scalable:false});
+}
+function appendSettingsQr(url,label,target){
+ if(!url||!target)return;
+ const box=document.createElement('div');
+ box.innerHTML=qrMarkup(url);
+ box.setAttribute('aria-label',label);
+ target.append(box);
+}
+function renderSettingsQr(){
+ appendSettingsQr(cloudParentUrl()||device.urls?.[0],'Scan to connect your phone',$('#content .card'));
+ if(device.cloudManaged)appendSettingsQr(device.urls?.[0],'Scan to upload photos on home Wi-Fi',$('#photo-upload-settings'));
+}
 async function loadDevice(){try{device=await api('/api/device');if(tab==='parents'&&!draggingNote&&!$('#modal').open)render();if(tab==='settings')render();}catch(e){toast(e.message);}}
 
 async function saveCalendar(e){e.preventDefault();if(device.cloudManaged){toast('Manage Google Calendar on your online parent page.');return;}const b=e.submitter;b.disabled=true;try{await api('/api/calendar-setting',{url:$('#calurl').value});invalidateCalendar();await loadDevice();await loadCalendar();toast(calendarError||'Google Calendar connected.');}catch(e){toast(e.message);}finally{b.disabled=false;}}
@@ -133,7 +162,22 @@ async function loadPhotos(){
  }catch(e){toast(e.message);}
 }
 function photosView(){
- return `<div class="toolbar"><div class="muted grow">Photos on this frame</div><button class="quiet" onclick="startSlides()" ${photos.length?'':'disabled'}>Start slideshow</button><button onclick="$('#upload').click()">+ Add photos</button><input type="file" id="upload" accept="image/*" multiple onchange="uploadPhotos(this.files)"></div>${photos.length?`<div class="photos">${photos.map(name=>`<div class="photo"><div class="photo-stage"><img loading="lazy" src="${photoUrl(name)}" alt="Family photo" data-photo-angle="${photoAngles[name]||0}" onload="fitPhoto(this)"></div><div class="photo-actions"><button class="quiet small" onclick="editPhotoRotation('${name}')">Rotate photo</button><button class="quiet small" onclick="deletePhoto('${name}')">Remove</button></div></div>`).join('')}</div>`:'<div class="card empty">No photos yet. Add photos here or use the photo-upload link in Settings.</div>'}`;
+ return `<div class="toolbar"><div class="muted grow">Photos on this frame</div><button class="quiet" onclick="startSlides()" ${photos.length?'':'disabled'}>Start slideshow</button><button onclick="openPhotoUpload()">+ Add photos</button></div>${photos.length?`<div class="photos">${photos.map(name=>`<div class="photo"><div class="photo-stage"><img loading="lazy" src="${photoUrl(name)}" alt="Family photo" data-photo-angle="${photoAngles[name]||0}" onload="fitPhoto(this)"></div><div class="photo-actions"><button class="quiet small" onclick="editPhotoRotation('${name}')">Rotate photo</button><button class="quiet small" onclick="deletePhoto('${name}')">Remove</button></div></div>`).join('')}</div>`:'<div class="card empty">No photos yet. Tap Add photos to get started.</div>'}`;
+}
+async function openPhotoUpload(){
+ openForm(`<h2>Add photos from your phone</h2>
+ <p>Connect your phone to the same Wi-Fi as the frame. Scan the QR code with your phone’s camera, then choose the photos to upload.</p>
+ <div id="photo-upload-link" aria-live="polite"><p class="muted">Finding the upload link…</p></div>
+ <button type="button" class="quiet small" onclick="$('#upload').click()">Choose files on this frame</button>
+ <input type="file" id="upload" accept="image/*" multiple onchange="uploadPhotos(this.files)">`);
+ const linkPanel=$('#photo-upload-link');
+ $('#modal').addEventListener('close',()=>{if(tab==='photos')loadPhotos();},{once:true});
+ let markup='<p class="muted">Connect the frame to Wi-Fi, then reopen Add photos.</p>';
+ try{
+  const {urls=[]}=await api('/api/device');
+  if(urls.length)markup=`<div class="photo-upload-qr" role="img" aria-label="Scan to upload photos">${qrMarkup(urls[0])}</div><details class="photo-upload-address"><summary>Show upload address</summary>${urls.map(url=>`<p><code>${esc(url)}</code></p>`).join('')}</details>`;
+ }catch(e){markup='<p class="muted">The upload link couldn’t load. Close this window and try Add photos again.</p>';}
+ if(linkPanel.isConnected)linkPanel.innerHTML=markup;
 }
 function fitPhoto(image,angle=Number(image.dataset.photoAngle)||0){
  const width=image.naturalWidth,height=image.naturalHeight;

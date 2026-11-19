@@ -22,3 +22,8 @@
 #photo-angle{padding-inline:0}
 #frame-orientation{width:auto;max-width:100%}
 @media(max-width:650px){.photo-stage:not(.rotation-preview){height:170px}}
+
+.photo-upload-qr svg{display:block;max-width:100%;height:auto;margin:12px auto}
+.photo-upload-address{margin:0 0 16px}
+.photo-upload-address summary{cursor:pointer}
+.photo-upload-address code{overflow-wrap:anywhere}
