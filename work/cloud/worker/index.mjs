@@ -55,6 +55,7 @@ function validateState(state){
     if(typeof item.title!=='string'||!item.title.trim()||item.title.length>120||!['days','weeks','months'].includes(item.unit)||!Number.isInteger(item.interval)||item.interval<1||item.interval>3650)invalid('invalid maintenance task');
     if(!calendarDate(item.firstDue)||(item.lastCompleted!==undefined&&item.lastCompleted!==''&&!calendarDate(item.lastCompleted)))invalid('invalid maintenance date');
    }
+   if(key==='homeLayout'&&item.textScale!==undefined&&(!Number.isInteger(item.textScale)||item.textScale<80||item.textScale>120||item.textScale%5!==0))invalid('invalid widget text size');
    if(key==='notes'&&typeof item.text!=='string')invalid('note text is required');
    if(key==='parentTodos'&&item.completedAt!==undefined&&!validCompletionTime(item.completedAt))invalid('completedAt must be a positive integer timestamp');
    if(key==='lessons'){if(typeof item.time!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(item.time)||!Number.isInteger(item.minutes)||item.minutes<1||item.minutes>1440||!Array.isArray(item.days)||item.days.length>7||!item.days.every(d=>Number.isInteger(d)&&d>=0&&d<=6))invalid('invalid lesson schedule');}

@@ -3,7 +3,7 @@ public class LocalAccessTest {
  static void check(boolean value,String message){if(!value)throw new AssertionError(message);}
  public static void main(String[] args){
   String admin="private-frame-key",photo="upload-only-key";
-  String[] sensitive={"/api/trip","/api/trip/update","/api/state","/api/device","/api/photos","/photo/abc.jpg","/api/cloud-config","/api/calendar","/api/calendar-setting","/api/screen-lock","/api/ota/check","/api/ota/root-check","/api/ota/healthy","/api/frameo","/api/android-settings"};
+  String[] sensitive={"/api/trip","/api/trip/update","/api/state","/api/device","/api/photos","/photo/abc.jpg","/api/cloud-config","/api/calendar","/api/calendar-setting","/api/screen-lock","/api/rotate-screen","/api/ota/check","/api/ota/root-check","/api/ota/healthy","/api/frameo","/api/android-settings"};
   for(String path:sensitive)for(String method:new String[]{"GET","POST","DELETE"}){
    check(!LocalAccess.administrator(false,"Bearer "+admin,admin,admin,path,method),"LAN must never use dashboard key: "+path);
    check(!LocalAccess.photoUpload("Bearer "+photo,photo,path,method),"Upload token must not authorize: "+path);

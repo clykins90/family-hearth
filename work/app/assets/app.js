@@ -74,12 +74,12 @@ const views={
  school:()=>`<div class="toolbar"><div class="muted grow">Subjects repeat on the days you choose.</div><button onclick="editLesson()">+ Add subject</button></div><div class="schedule">${[1,2,3,4,5].map(schoolDay).join('')}</div>${state.lessons.some(l=>l.days.includes(0)||l.days.includes(6))?`<div class="schedule weekend">${[6,0].map(schoolDay).join('')}</div>`:''}${schoolDaysOffView()}`,
  calendar:()=>calendarView(),
  photos:()=>photosView(),
- settings:()=>device.cloudManaged?cloudSettingsView():`<div class="settings-layout"><section class="card"><h2>Upload photos from your phone</h2><p class="muted">Connect to the same home Wi-Fi as this frame, then open the private photo-upload link below.</p>${(device.urls||[]).map(u=>`<a class="link" href="${esc(u)}">${esc(u)}</a>`).join('')||'<p class="muted">Finding the frame’s Wi-Fi address…</p>'}<div class="notice">This link only adds photos. It cannot view or change family lists, settings, or existing photos. Use your online Hearth page for family controls.</div></section><section class="card"><h2>Google Calendar</h2><p class="muted">${device.calendarConnected?'Connected · events refresh every five minutes.':'Not connected yet.'} Calendar changes stay in Google Calendar.</p><p class="muted">In Google Calendar on a computer: Settings → select your calendar → Integrate calendar → <strong>Secret address in iCal format</strong>. Paste that address below. Your calendar does not need to be public. Some work or school accounts don’t offer this option.</p><form onsubmit="saveCalendar(event)"><label>Private iCal address</label><input id="calurl" type="url" placeholder="https://calendar.google.com/calendar/ical/…" autocomplete="off" required><div class="actions"><button>Connect calendar</button>${device.calendarConnected?'<button type="button" class="quiet" onclick="disconnectCalendar()">Disconnect</button>':''}</div></form></section><section class="card"><h2>Your family’s data</h2><p class="muted">Chores, shopping, school subjects, and photos are stored on this frame. Export your lists periodically; photos are not included in the export.</p><button class="quiet" onclick="exportData()">Export lists & schedule</button>${frameControlsView()}</section></div>`
+ settings:()=>device.cloudManaged?cloudSettingsView():`<div class="settings-layout">${frameControlsView()}<section class="card" id="settings-connection"><h2>Upload photos from your phone</h2><p class="muted">Connect to the same home Wi-Fi as this frame, then open the private photo-upload link below.</p>${(device.urls||[]).map(u=>`<a class="link" href="${esc(u)}">${esc(u)}</a>`).join('')||'<p class="muted">Finding the frame’s Wi-Fi address…</p>'}<div class="notice">This link only adds photos. It cannot view or change family lists, settings, or existing photos. Use your online Hearth page for family controls.</div></section><section class="card"><h2>Google Calendar</h2><p class="muted">${device.calendarConnected?'Connected · events refresh every five minutes.':'Not connected yet.'} Calendar changes stay in Google Calendar.</p><p class="muted">In Google Calendar on a computer: Settings → select your calendar → Integrate calendar → <strong>Secret address in iCal format</strong>. Paste that address below. Your calendar does not need to be public. Some work or school accounts don’t offer this option.</p><form onsubmit="saveCalendar(event)"><label>Private iCal address</label><input id="calurl" type="url" placeholder="https://calendar.google.com/calendar/ical/…" autocomplete="off" required><div class="actions"><button>Connect calendar</button>${device.calendarConnected?'<button type="button" class="quiet" onclick="disconnectCalendar()">Disconnect</button>':''}</div></form></section><section class="card"><h2>Your family’s data</h2><p class="muted">Chores, shopping, school subjects, and photos are stored on this frame. Export your lists periodically; photos are not included in the export.</p><button class="quiet" onclick="exportData()">Export lists & schedule</button></section></div>`
 };
 function cloudParentUrl(){try{const u=new URL(device.cloudUrl);return u.protocol==='https:'&&/^[a-z0-9][a-z0-9-]*\.[a-z0-9][a-z0-9-]*\.workers\.dev$/.test(u.hostname)&&!u.username&&!u.password&&!u.port?u.origin:'';}catch(e){return '';}}
 function cloudParentLink(label='Open online parent page'){const url=cloudParentUrl();return url?`<a class="link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`:'<p class="muted">The online parent link is unavailable. Reconnect the frame.</p>';}
 function cloudSyncMarkup(){return `<p class="${device.cloudOnline?'muted':'notice'}" role="status">${device.cloudOnline?'Connected · family changes sync about every 10 seconds.':esc(device.cloudError||'Offline — showing saved data. Changes are unavailable until the frame reconnects.')}</p>`;}
-function cloudSettingsView(){return `<div class="settings-layout"><section class="card"><h2>Connect from anywhere</h2><p class="muted">Open your family’s online page on your phone and sign in. Bookmark it or add it to your home screen.</p>${cloudParentLink()}<p class="muted">${esc(cloudParentUrl())}</p>${cloudSyncMarkup()}<p class="muted">On the frame, scan this page’s QR code with your phone.</p></section><section class="card" id="photo-upload-settings"><h2>Photos on the frame</h2><p class="muted">Photos stay on this frame. To add photos, connect your phone to the same home Wi-Fi and use the upload link below. Review or remove existing photos on the frame.</p>${(device.urls||[]).map(u=>`<a class="link" href="${esc(u)}">${esc(u)}</a>`).join('')||'<p class="muted">Finding the frame’s Wi-Fi address…</p>'}<div class="notice">This private link only uploads photos. It does not provide dashboard access or let anyone view or delete existing photos.</div><button class="quiet" onclick="go('photos')">Manage local photos</button></section><section class="card"><h2>Google Calendar & frame lock</h2><p class="muted">${device.calendarConnected?'Google Calendar is connected.':'Google Calendar is not connected yet.'} Manage the calendar connection and lock or unlock frame touches from your online parent page. The frame receives lock changes when its online connection is available.</p>${cloudParentLink('Sign in for calendar & lock controls')}</section><section class="card"><h2>Your family’s data</h2><p class="muted">Lists, school subjects, kudos, notes, and home layout sync through your online service. This frame keeps a saved copy for viewing offline. Photos stay on the frame and are not included in exports.</p><button class="quiet" onclick="exportData()">Export lists & schedule</button>${frameControlsView()}</section></div>`;}
+function cloudSettingsView(){return `<div class="settings-layout">${frameControlsView()}<section class="card" id="settings-connection"><h2>Connect from anywhere</h2><p class="muted">Open your family’s online page on your phone and sign in. Bookmark it or add it to your home screen.</p>${cloudParentLink()}<p class="muted">${esc(cloudParentUrl())}</p>${cloudSyncMarkup()}<p class="muted">On the frame, scan this page’s QR code with your phone.</p></section><section class="card" id="photo-upload-settings"><h2>Photos on the frame</h2><p class="muted">Photos stay on this frame. To add photos, connect your phone to the same home Wi-Fi and use the upload link below. Review or remove existing photos on the frame.</p>${(device.urls||[]).map(u=>`<a class="link" href="${esc(u)}">${esc(u)}</a>`).join('')||'<p class="muted">Finding the frame’s Wi-Fi address…</p>'}<div class="notice">This private link only uploads photos. It does not provide dashboard access or let anyone view or delete existing photos.</div><button class="quiet" onclick="go('photos')">Manage local photos</button></section><section class="card"><h2>Google Calendar & frame lock</h2><p class="muted">${device.calendarConnected?'Google Calendar is connected.':'Google Calendar is not connected yet.'} Manage the calendar connection and lock or unlock frame touches from your online parent page. The frame receives lock changes when its online connection is available.</p>${cloudParentLink('Sign in for calendar & lock controls')}</section><section class="card"><h2>Your family’s data</h2><p class="muted">Lists, school subjects, kudos, notes, and home layout sync through your online service. This frame keeps a saved copy for viewing offline. Photos stay on the frame and are not included in exports.</p><button class="quiet" onclick="exportData()">Export lists & schedule</button></section></div>`;}
 function schoolDay(day){const lessons=lessonRows(day);return `<section class="day"><h3>${dayNames[day]}</h3>${lessons.length?`<ul class="school-subjects">${lessons.map(l=>`<li class="lesson"><strong>${esc(l.subject)}</strong>${l.note?`<div class="muted">${esc(l.note)}</div>`:''}<button class="quiet small" onclick="editLesson('${l.id}')">Edit</button></li>`).join('')}</ul>`:'<div class="empty">An open day.</div>'}</section>`;}
 function openForm(html,submit){
  const form=$('#form');
@@ -142,7 +142,7 @@ function appendSettingsQr(url,label,target){
  target.append(box);
 }
 function renderSettingsQr(){
- appendSettingsQr(cloudParentUrl()||device.urls?.[0],'Scan to connect your phone',$('#content .card'));
+ appendSettingsQr(cloudParentUrl()||device.urls?.[0],'Scan to connect your phone',$('#settings-connection'));
  if(device.cloudManaged)appendSettingsQr(device.urls?.[0],'Scan to upload photos on home Wi-Fi',$('#photo-upload-settings'));
 }
 async function loadDevice(){try{device=await api('/api/device');if(tab==='parents'&&!draggingNote&&!$('#modal').open)render();if(tab==='settings')render();}catch(e){toast(e.message);}}
@@ -150,19 +150,14 @@ async function loadDevice(){try{device=await api('/api/device');if(tab==='parent
 async function saveCalendar(e){e.preventDefault();if(device.cloudManaged){toast('Manage Google Calendar on your online parent page.');return;}const b=e.submitter;b.disabled=true;try{await api('/api/calendar-setting',{url:$('#calurl').value});invalidateCalendar();await loadDevice();await loadCalendar();toast(calendarError||'Google Calendar connected.');}catch(e){toast(e.message);}finally{b.disabled=false;}}
 async function disconnectCalendar(){if(device.cloudManaged){toast('Manage Google Calendar on your online parent page.');return;}if(!confirm('Disconnect this Google Calendar?'))return;try{await api('/api/calendar-setting',{url:''});invalidateCalendar();await loadDevice();}catch(e){toast(e.message);}}
 const photoUrl=n=>'/photo/'+encodeURIComponent(n)+'?key='+encodeURIComponent(token);
-let photoAngles={};
-async function loadPhotoAngles(){
- try{photoAngles=await api('/api/photo-angles');}catch(e){/* Unrotated photos are still available. */}
-}
 async function loadPhotos(){
  try{
   photos=await api('/api/photos');
-  await loadPhotoAngles();
   if(tab==='photos')render();
  }catch(e){toast(e.message);}
 }
 function photosView(){
- return `<div class="toolbar"><div class="muted grow">Photos on this frame</div><button class="quiet" onclick="startSlides()" ${photos.length?'':'disabled'}>Start slideshow</button><button onclick="openPhotoUpload()">+ Add photos</button></div>${photos.length?`<div class="photos">${photos.map(name=>`<div class="photo"><div class="photo-stage"><img loading="lazy" src="${photoUrl(name)}" alt="Family photo" data-photo-angle="${photoAngles[name]||0}" onload="fitPhoto(this)"></div><div class="photo-actions"><button class="quiet small" onclick="editPhotoRotation('${name}')">Rotate photo</button><button class="quiet small" onclick="deletePhoto('${name}')">Remove</button></div></div>`).join('')}</div>`:'<div class="card empty">No photos yet. Tap Add photos to get started.</div>'}`;
+ return `<div class="toolbar"><div class="muted grow">Photos on this frame</div><button class="quiet" onclick="startSlides()" ${photos.length?'':'disabled'}>Start slideshow</button><button onclick="openPhotoUpload()">+ Add photos</button></div>${photos.length?`<div class="photos">${photos.map(name=>`<div class="photo"><img loading="lazy" src="${photoUrl(name)}" alt="Family photo"><button class="quiet small" onclick="deletePhoto('${name}')">Remove</button></div>`).join('')}</div>`:'<div class="card empty">No photos yet. Tap Add photos to get started.</div>'}`;
 }
 async function openPhotoUpload(){
  openForm(`<h2>Add photos from your phone</h2>
@@ -179,39 +174,6 @@ async function openPhotoUpload(){
  }catch(e){markup='<p class="muted">The upload link couldn’t load. Close this window and try Add photos again.</p>';}
  if(linkPanel.isConnected)linkPanel.innerHTML=markup;
 }
-function fitPhoto(image,angle=Number(image.dataset.photoAngle)||0){
- const width=image.naturalWidth,height=image.naturalHeight;
- if(!width||!height)return;
- const radians=angle*Math.PI/180,cos=Math.abs(Math.cos(radians)),sin=Math.abs(Math.sin(radians));
- const stage=image.parentElement;
- const scale=Math.min(stage.clientWidth/(width*cos+height*sin),stage.clientHeight/(width*sin+height*cos));
- image.style.width=width*scale+'px';
- image.style.height=height*scale+'px';
- image.style.transform=`translate(-50%,-50%) rotate(${angle}deg)`;
-}
-function editPhotoRotation(name){
- openForm(`<h2>Rotate photo</h2><div class="photo-stage rotation-preview"><img src="${photoUrl(name)}" alt="Rotation preview" data-photo-angle="${photoAngles[name]||0}" onload="fitPhoto(this)"></div><label for="photo-angle">Angle <output id="photo-angle-value">${photoAngles[name]||0}°</output></label><input id="photo-angle" name="angle" type="range" min="-180" max="180" step="1" value="${photoAngles[name]||0}" oninput="setPhotoPreviewAngle(Number(this.value))"><div class="toolbar"><button type="button" class="quiet small" aria-label="Rotate left 90 degrees" onclick="turnPhotoPreview(-90)">↶ 90°</button><button type="button" class="quiet small" aria-label="Rotate right 90 degrees" onclick="turnPhotoPreview(90)">↷ 90°</button><button type="button" class="quiet small" onclick="setPhotoPreviewAngle(0)">Reset</button></div>`,async form=>{
-  const angle=Number(form.get('angle'));
-  await api('/api/photo-angles',{name,angle});
-  photoAngles[name]=angle;
-  if(tab==='photos')render();
-  toast('Photo rotation saved.');
-  return true;
- });
-}
-function setPhotoPreviewAngle(angle){
- $('#photo-angle').value=angle;
- $('#photo-angle-value').textContent=angle+'°';
- const image=$('.rotation-preview img');
- image.dataset.photoAngle=angle;
- fitPhoto(image,angle);
-}
-function turnPhotoPreview(delta){
- let angle=Number($('#photo-angle').value)+delta;
- if(angle>180)angle-=360;
- if(angle< -180)angle+=360;
- setPhotoPreviewAngle(angle);
-}
 async function uploadPhotos(files){for(const file of files){try{toast('Adding '+file.name+'…');const url=URL.createObjectURL(file),img=new Image();try{await new Promise((res,rej)=>{img.onload=res;img.onerror=()=>rej(Error('This image format is not supported. Try a JPEG or PNG.'));img.src=url;});let scale=Math.min(1,1920/Math.max(img.width,img.height)),canvas=document.createElement('canvas');canvas.width=Math.round(img.width*scale);canvas.height=Math.round(img.height*scale);canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);await api('/api/photo',{image:canvas.toDataURL('image/jpeg',.88).split(',')[1]});}finally{URL.revokeObjectURL(url);}}catch(e){toast(e.message);return;}}await loadPhotos();toast('Photos added.');}
 async function deletePhoto(n){if(confirm('Remove this photo from Hearth?')){try{await api('/photo/'+n,{});await loadPhotos();}catch(e){toast(e.message);}}}
 function startSlides(automatic=false){
@@ -220,19 +182,9 @@ function startSlides(automatic=false){
  const div=document.createElement('div');
  div.className='slideshow';
  div.setAttribute('aria-label',automatic?'Photo screensaver':'Family slideshow');
- div.innerHTML='<img alt="Family slideshow" data-photo-angle="0">';
+ div.innerHTML='<img alt="Family slideshow">';
  document.body.append(div);
- const image=div.querySelector('img');
- const show=()=>{
-  const name=photos[i++%photos.length];
-  image.style.visibility='hidden';
-  image.dataset.photoAngle=photoAngles[name]||0;
-  image.src=photoUrl(name);
-  // Reused or cached images can already have dimensions.
-  if(image.complete&&image.naturalWidth){fitPhoto(image);image.style.visibility='';}
- };
- image.onload=()=>{fitPhoto(image);image.style.visibility='';};
- image.onerror=()=>{image.style.visibility='hidden';};
+ const show=()=>div.querySelector('img').src=photoUrl(photos[i++%photos.length]);
  show();
  slideTimer=setInterval(show,12000);
  div.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();wakeDisplay();go('today');});
@@ -246,24 +198,24 @@ async function removeShopping(id){if(confirm('Remove this shopping item?')&&awai
 async function clearPurchased(){if(confirm('Clear purchased items from the shopping list?'))await mutate(s=>s.shopping=s.shopping.filter(x=>!x.done));}
 function frameControlsView(){
  if(location.hostname!=='127.0.0.1')return '';
- const orientations={landscape:'Landscape',reverseLandscape:'Landscape (flipped)',portrait:'Portrait',reversePortrait:'Portrait (flipped)'};
- return `<h3>Frame controls</h3><label for="frame-orientation">Screen orientation</label><div class="toolbar"><select id="frame-orientation">${Object.entries(orientations).map(([value,label])=>`<option value="${value}" ${value===device.screenOrientation?'selected':''}>${label}</option>`).join('')}</select><button class="quiet" onclick="setFrameOrientation(this)">Apply orientation</button></div><button class="quiet" onclick="frameAction('android-settings')">Android settings</button> <button class="quiet" onclick="frameAction('frameo')">Open Frameo</button>`;
+ const options=[[0,'Landscape'],[90,'Portrait'],[180,'Landscape flipped'],[270,'Portrait flipped']];
+ const ready=options.some(([angle])=>device.frameRotation===angle);
+ return `<section class="card"><h2>Frame rotation</h2><div class="frame-rotation-options" role="group" aria-label="Frame rotation">${options.map(([angle,label])=>`<button type="button" class="${device.frameRotation===angle?'':'quiet'}" aria-pressed="${device.frameRotation===angle}" onclick="setFrameRotation(${angle},this)" ${ready?'':'disabled'}><strong>${angle}°</strong><span>${label}</span></button>`).join('')}</div><div class="toolbar"><button class="quiet" onclick="frameAction('android-settings')">Android settings</button><button class="quiet" onclick="frameAction('frameo')">Open Frameo</button></div></section>`;
 }
-async function setFrameOrientation(button){
- const orientation=$('#frame-orientation').value;
- button.disabled=true;
+async function setFrameRotation(rotation,button){
+ const options=button.closest('.frame-rotation-options').querySelectorAll('button');
+ options.forEach(option=>option.disabled=true);
  try{
-  await api('/api/rotate-screen',{orientation});
-  await new Promise(resolve=>setTimeout(resolve,900));
-  await loadDevice();
-  toast(device.screenOrientation===orientation?'Screen orientation saved.':'The frame did not switch to that orientation.');
+  const result=await api('/api/rotate-screen',{rotation});
+  device.frameRotation=result.frameRotation;
+  if(tab==='settings')render();
+  toast('Frame rotation saved.');
  }catch(e){toast(e.message);}
- finally{button.disabled=false;}
+ finally{options.forEach(option=>option.disabled=false);}
 }
 async function frameAction(name){try{await api('/api/'+name,{});}catch(e){toast(e.message);}}
-if(typeof window!=='undefined')window.addEventListener('resize',()=>document.querySelectorAll('img[data-photo-angle]').forEach(image=>fitPhoto(image)));
 let frameRendered=false,frameHeartbeatBusy=false;
 async function frameHeartbeat(){if(location.hostname!=='127.0.0.1'||!frameRendered||frameHeartbeatBusy||!$('#content')?.childElementCount)return;frameHeartbeatBusy=true;try{await api('/api/state');await new Promise(resolve=>requestAnimationFrame(resolve));await api('/api/ota/healthy',{});}catch(e){}finally{frameHeartbeatBusy=false;}}
 setInterval(frameHeartbeat,5000);
-async function init(){try{state=await api('/api/state');normalize();render();frameRendered=true;frameHeartbeat();loadCalendar();if(location.hostname==='127.0.0.1')loadPhotoAngles();}catch(e){$('#content').innerHTML=`<div class="card"><h2>Welcome to Hearth</h2><p>Open the private phone link from Settings on your frame to connect.</p><p class="muted">${esc(e.message)}</p></div>`;}}
+async function init(){try{state=await api('/api/state');normalize();render();frameRendered=true;frameHeartbeat();loadCalendar();}catch(e){$('#content').innerHTML=`<div class="card"><h2>Welcome to Hearth</h2><p>Open the private phone link from Settings on your frame to connect.</p><p class="muted">${esc(e.message)}</p></div>`;}}
 setInterval(()=>{$('#clock').textContent=new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});if(dateKey()!==today){today=dateKey();render();loadCalendar();}},1000);setInterval(()=>{if(!document.hidden&&!$('#modal').open&&!draggingNote&&!homeLayoutDragging)refresh();},5000);setInterval(loadCalendar,300000);init();

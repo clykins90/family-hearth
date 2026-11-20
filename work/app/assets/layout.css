@@ -25,3 +25,19 @@
  .home-widget-note .grid-note{min-height:140px!important}
  .layout-add select{flex:1;min-width:0}
 }
+
+.home-widget-content{font-size:calc(17px * var(--widget-text-scale,1))}
+.home-widget-content h2,.home-widget[data-home-widget="trip"] .trip-heading h2{font-size:calc(25px * var(--widget-text-scale,1))}
+.home-widget-content .muted,.home-widget-content .empty{font-size:calc(14px * var(--widget-text-scale,1))}
+.home-widget-content .row-title{font-size:calc(17px * var(--widget-text-scale,1))}
+.home-widget-content .compact-kid .kid-tasks .row-title{font-size:calc(16px * var(--widget-text-scale,1))}
+.home-widget-content .compact-kid-name{font-size:calc(23px * var(--widget-text-scale,1))}
+.home-widget-content .compact-kid-name small{font-size:calc(11px * var(--widget-text-scale,1))}
+.home-widget-content .compact-kid-action,.home-widget-content .compact-kudos{font-size:calc(13px * var(--widget-text-scale,1))}
+.home-widget-note .grid-note{font-size:calc(22px * var(--widget-text-scale,1))}
+.home-widget-note .grid-note.note-small{font-size:calc(17px * var(--widget-text-scale,1))}
+.home-widget-note .grid-note.note-large{font-size:calc(28px * var(--widget-text-scale,1))}
+.home-widget[data-home-widget="trip"] .trip-eta{font-size:calc(24px * var(--widget-text-scale,1))}
+.home-widget[data-home-widget="trip"] .trip-updated{font-size:calc(13px * var(--widget-text-scale,1))}
+.layout-tile strong{font-size:calc(clamp(9px,12cqw,17px) * var(--widget-text-scale,1))}
+@media(max-width:600px){.home-widget[data-home-widget="trip"] .trip-heading h2{font-size:calc(20px * var(--widget-text-scale,1))}.home-widget[data-home-widget="trip"] .trip-eta{font-size:calc(17px * var(--widget-text-scale,1))}}

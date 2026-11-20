@@ -8,6 +8,15 @@ ctx.state.homeLayout=[{id:'kid-winslow',x:0,y:0,w:12,h:12},{id:'kid-darby',x:0,y
 run('homeLayoutDraft=normalizeHomeLayout([])');assert.equal(run("applyHomeLayoutBox({id:'kids-chores',x:6,y:0,w:6,h:9})"),false);assert.equal(run("applyHomeLayoutBox({id:'kids-chores',x:0,y:30,w:6,h:9})"),true);assert.equal(run("homeLayoutDraft.find(b=>b.id==='kids-chores').y"),30);
 assert.equal(run("homeLayoutBoxValid({id:'school',x:10,y:0,w:4,h:6})"),false);assert.equal(run("homeLayoutBoxValid({id:'school',x:0,y:0,w:3,h:3})"),true);
 ctx.state.notes=[{id:'evil',text:'<script>alert(1)</script>',color:'mint',size:'large'}];assert(run('gridHomeView()').includes('&lt;script&gt;'));assert(!run('gridHomeView()').includes('<script>'));
+assert.equal(run("normalizeHomeLayout([]).find(box=>box.id==='kids-chores').textScale"),100);
+assert.equal(run("normalizeHomeLayout([{id:'calendar',x:6,y:0,w:6,h:9,textScale:500}]).find(box=>box.id==='calendar').textScale"),100);
+ctx.document={querySelector:()=>null};
+run("openLayoutEditor();setHomeWidgetTextSize('115')");
+assert.match(run('layoutEditorView()'),/value="115" selected/);
+assert.equal(run("homeLayoutDraft.find(box=>box.id==='kids-chores').textScale"),115);
+run("applyHomeLayoutBox({id:'kids-chores',x:0,y:0,w:5,h:8})");
+assert.equal(run("homeLayoutDraft.find(box=>box.id==='kids-chores').textScale"),115);
+assert.match(run("state.homeLayout=homeLayoutDraft;gridHomeView()"),/data-home-widget="kids-chores" style="[^"]+--widget-text-scale:1\.15/);
 ctx.mutate=async fn=>{fn(ctx.state);return true;};ctx.state.homeLayout=[{id:'future-widget',x:0,y:100,w:2,h:2,unknown:true},{id:'kid-winslow',x:0,y:0,w:6,h:9,keep:'yes'}];run('homeLayoutDraft=normalizeHomeLayout(state.homeLayout)');
 (async()=>{await run('saveHomeLayout()');assert(ctx.state.homeLayout.some(b=>b.id==='future-widget'&&b.unknown));assert.equal(ctx.state.homeLayout.find(b=>b.id==='kid-winslow').keep,'yes');
   run('homeLayoutDraft=normalizeHomeLayout(state.homeLayout,homeWidgetDefinitions(),true);homeLayoutSelected="calendar";hideHomeLayoutWidget();addHomeLayoutWidget("maintenance")');

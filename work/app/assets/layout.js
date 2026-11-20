@@ -1,5 +1,7 @@
 let homeLayoutDraft=null,homeLayoutSelected='',homeLayoutMessage='',homeLayoutDragging=false,homeLayoutExtraRows=3;
 let homeLayoutReturn='today';
+const homeWidgetTextSizes=[80,85,90,95,100,105,110,115,120];
+function homeWidgetTextSize(value){return homeWidgetTextSizes.includes(value)?value:100;}
 
 function homeWidgetDefinitions(){return [
  {id:'kids-chores',label:'Kids’ chores',page:'chores',x:0,y:0,w:6,h:9},
@@ -35,7 +37,7 @@ function normalizeHomeLayout(raw,definitions=homeWidgetDefinitions(),includeHidd
   const previous=saved.find(b=>b?.id===def.id);
   const candidate={id:def.id,x:previous?.x,y:previous?.y,w:previous?.w,h:previous?.h};
   const box=homeLayoutBoxValid(candidate)?candidate:{id:def.id,x:def.x,y:def.y,w:def.w,h:def.h};
-  return {box:{...box,hidden:def.id==='trip'?false:(previous?.hidden??!!def.hidden)},saved:!!previous&&def.id!=='trip'};
+  return {box:{...box,textScale:homeWidgetTextSize(previous?.textScale),hidden:def.id==='trip'?false:(previous?.hidden??!!def.hidden)},saved:!!previous&&def.id!=='trip'};
  });
  const placed=[];
  for(const {box} of boxes.slice().sort((a,b)=>Number(b.saved)-Number(a.saved))){
@@ -64,7 +66,7 @@ function gridHomeView(){
  const defs=homeWidgetDefinitions(),layout=normalizeHomeLayout(state.homeLayout,defs).filter(box=>box.id!=='school'||schoolWidgetVisible());
  return todayLayoutActions()+`<div class="home-widget-grid">${layout.map(box=>{
   const def=defs.find(d=>d.id===box.id);
-  const placement=`grid-column:${box.x+1}/span ${box.w};grid-row:${box.y+1}/span ${box.h}`;
+  const placement=`grid-column:${box.x+1}/span ${box.w};grid-row:${box.y+1}/span ${box.h};--widget-text-scale:${box.textScale/100}`;
   if(def.id==='trip')return `<div class="home-widget" data-home-widget="trip" style="${placement}">${homeWidgetContents(def)}</div>`;
   const action=def.note?`readHomeNote('${def.note.id}')`:`go('${def.page}')`;
   return `<div class="home-widget ${def.note?'home-widget-note':''}" data-home-widget="${esc(box.id)}" style="${placement}"><div class="home-widget-body"><div class="home-widget-content">${homeWidgetContents(def)}</div></div><button class="quiet small home-widget-open" onclick="${action}" hidden>${def.note?'Read note':'Open '+esc(def.label)}</button></div>`;
@@ -133,14 +135,21 @@ function layoutEditorView(){
   <div class="toolbar"><p class="muted grow">Drag to move a widget or use its corner handle to resize it.</p><button class="quiet" onclick="editHomeNote()">+ New note</button><button class="quiet" onclick="cancelHomeLayout()">Cancel</button><button onclick="saveHomeLayout()">Save layout</button></div>
   ${available.length?`<div class="toolbar layout-add"><label for="layout-add">Available widgets</label><select id="layout-add">${available.map(b=>`<option value="${esc(b.id)}">${label(b.id)}</option>`).join('')}</select><button class="quiet" onclick="addHomeLayoutWidget(document.getElementById('layout-add').value)">+ Add widget</button></div>`:''}
   <div id="layout-error" class="layout-error" role="status">${esc(homeLayoutMessage)}</div>
-  <div class="layout-board" id="layout-board" data-rows="${rows}" style="aspect-ratio:28/${rows};--layout-rows:${rows}">${visible.map(box=>`<div class="layout-tile ${box.id===homeLayoutSelected?'selected':''} ${box.id.startsWith('note-')?'layout-tile-note':''}" data-layout-id="${esc(box.id)}" role="button" tabindex="0" aria-label="Select ${label(box.id)} widget" aria-pressed="${box.id===homeLayoutSelected}" style="left:${box.x/12*100}%;top:${box.y/rows*100}%;width:${box.w/12*100}%;height:${box.h/rows*100}%"><div class="layout-tile-surface"><span class="layout-grip" aria-hidden="true">⠿</span><strong>${label(box.id)}</strong><small>${box.w} × ${box.h}</small><span class="layout-resize" data-resize="true" aria-hidden="true">↘</span></div></div>`).join('')}</div>
+  <div class="layout-board" id="layout-board" data-rows="${rows}" style="aspect-ratio:28/${rows};--layout-rows:${rows}">${visible.map(box=>`<div class="layout-tile ${box.id===homeLayoutSelected?'selected':''} ${box.id.startsWith('note-')?'layout-tile-note':''}" data-layout-id="${esc(box.id)}" role="button" tabindex="0" aria-label="Select ${label(box.id)} widget" aria-pressed="${box.id===homeLayoutSelected}" style="left:${box.x/12*100}%;top:${box.y/rows*100}%;width:${box.w/12*100}%;height:${box.h/rows*100}%;--widget-text-scale:${box.textScale/100}"><div class="layout-tile-surface"><span class="layout-grip" aria-hidden="true">⠿</span><strong>${label(box.id)}</strong><small>${box.w} × ${box.h}</small><span class="layout-resize" data-resize="true" aria-hidden="true">↘</span></div></div>`).join('')}</div>
   <div class="layout-board-actions"><button class="quiet small" onclick="addHomeLayoutRows()">More space below</button><span class="muted">12 columns · positions start at 1</span></div>
   ${selected?`<form id="layout-dimensions" class="card layout-dimensions"><label for="layout-select">Widget</label><select id="layout-select" onchange="selectHomeLayoutWidget(this.value)">${visible.map(b=>`<option value="${esc(b.id)}" ${b.id===homeLayoutSelected?'selected':''}>${label(b.id)}</option>`).join('')}</select>
   <div class="layout-inputs"><label>Column<input name="x" type="number" min="1" max="12" value="${selected.x+1}" required></label><label>Row<input name="y" type="number" min="1" max="120" value="${selected.y+1}" required></label><label>Width<input name="w" type="number" min="${homeLayoutMinimum(selected.id).w}" max="12" value="${selected.w}" required></label><label>Height<input name="h" type="number" min="${homeLayoutMinimum(selected.id).h}" max="120" value="${selected.h}" required></label></div>
+  <label for="layout-text-size">Text size</label><select id="layout-text-size" onchange="setHomeWidgetTextSize(this.value)">${homeWidgetTextSizes.map(size=>`<option value="${size}" ${size===selected.textScale?'selected':''}>${size}%${size===100?' (default)':''}</option>`).join('')}</select>
   <div class="actions">${selected.id==='trip'?'':'<button type="button" class="quiet" onclick="hideHomeLayoutWidget()">Remove from Today</button>'}<button class="quiet" type="submit">Apply position</button></div></form>`:''}
   ${homeLayoutSelected.startsWith('note-')?`<div class="toolbar"><button class="quiet small" onclick="editSelectedHomeLayoutNote()">Edit note text</button><button class="danger small" onclick="removeSelectedHomeLayoutNote()">Delete note</button></div>`:''}
   <p class="muted">Select Save layout to apply widget changes. Notes save when you finish editing them.</p>
  </div>`;
+}
+function setHomeWidgetTextSize(value){
+ const box=homeLayoutDraft?.find(b=>b.id===homeLayoutSelected&&!b.hidden);
+ if(!box)return;
+ box.textScale=homeWidgetTextSize(Number(value));
+ document.querySelector('[data-layout-id][aria-pressed="true"]')?.style.setProperty('--widget-text-scale',box.textScale/100);
 }
 function addHomeLayoutWidget(id){
  const box=homeLayoutDraft.find(b=>b.id===id&&b.hidden);

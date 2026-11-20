@@ -8,6 +8,8 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
+import android.hardware.display.DisplayManager;
+import android.widget.FrameLayout;
 import android.util.AtomicFile;
 import org.json.*;
 import fi.iki.elonen.NanoHTTPD;
@@ -20,12 +22,15 @@ import java.util.concurrent.*;
 public class MainActivity extends Activity {
  private Server server;
  private WebView web;
+ private FrameLayout frameViewport;
+ private DisplayManager displayManager;
+ private volatile int selectedFrameRotation=-1;
  private String token,photoToken;
  private volatile boolean screenLocked;
  private android.webkit.ValueCallback<android.net.Uri[]> fileCallback;
  public void onCreate(Bundle b) {
   super.onCreate(b);
-  if(getPreferences(0).contains("screenOrientation"))setRequestedOrientation(getPreferences(0).getInt("screenOrientation",0));
+  selectedFrameRotation=readFrameRotation();
   screenLocked=getPreferences(0).getBoolean("screenLocked",false);
   getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
   restoreFullscreen();
@@ -46,7 +51,7 @@ public class MainActivity extends Activity {
     try{startActivityForResult(params.createIntent(),42);}catch(Exception e){fileCallback.onReceiveValue(null);fileCallback=null;}return true;
    }
   });
-  setContentView(web); web.loadUrl("http://127.0.0.1:8765/#"+token);
+  attachFrameViewport();web.loadUrl("http://127.0.0.1:8765/#"+token);
  }
  // Android may clear immersive mode while Settings, the lock screen, or a picker owns focus.
  private void restoreFullscreen(){
@@ -58,42 +63,68 @@ public class MainActivity extends Activity {
  }
  @Override protected void onResume(){super.onResume();restoreFullscreen();}
  @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(focused)restoreFullscreen();}
- @Override public void onConfigurationChanged(android.content.res.Configuration config){super.onConfigurationChanged(config);restoreFullscreen();}
+ @Override public void onConfigurationChanged(android.content.res.Configuration config){super.onConfigurationChanged(config);restoreFullscreen();if(frameViewport!=null)frameViewport.requestLayout();}
  protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==42&&fileCallback!=null){fileCallback.onReceiveValue(android.webkit.WebChromeClient.FileChooserParams.parseResult(result,data));fileCallback=null;}}
  public void onBackPressed(){if(!screenLocked&&web!=null)web.evaluateJavascript("go('today')",null);}
  public boolean dispatchTouchEvent(android.view.MotionEvent event){if(screenLocked){if(event.getAction()==android.view.MotionEvent.ACTION_DOWN&&web!=null)web.evaluateJavascript("if(typeof wakeDisplay==='function')wakeDisplay()",null);return true;}return super.dispatchTouchEvent(event);}
- private int[] displayOrientations(){
-  int rotation=getWindowManager().getDefaultDisplay().getRotation();
-  boolean portrait=getResources().getConfiguration().orientation==android.content.res.Configuration.ORIENTATION_PORTRAIT;
-  boolean naturalPortrait=(rotation%2==0)==portrait;
-  return naturalPortrait?new int[]{1,0,9,8}:new int[]{0,1,8,9};
+ private boolean nativeDisplayPortrait(){
+  return getResources().getConfiguration().orientation==android.content.res.Configuration.ORIENTATION_PORTRAIT;
  }
- private int actualScreenOrientation(){
-  return displayOrientations()[getWindowManager().getDefaultDisplay().getRotation()];
+ private int nativeDisplayQuarterTurns(){return getWindowManager().getDefaultDisplay().getRotation();}
+ private int nativeDisplayAngle(){return FrameRotation.surfaceAngle(nativeDisplayQuarterTurns(),nativeDisplayPortrait());}
+ private int currentFrameRotation(){
+  int saved=selectedFrameRotation;
+  return FrameRotation.valid(saved)?saved:nativeDisplayAngle();
  }
- private String screenOrientationName(){
-  switch(actualScreenOrientation()){
-   case ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE:return "reverseLandscape";
-   case ActivityInfo.SCREEN_ORIENTATION_PORTRAIT:return "portrait";
-   case ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT:return "reversePortrait";
-   default:return "landscape";
+ private int readFrameRotation(){
+  android.content.SharedPreferences prefs=getPreferences(0);
+  int saved=prefs.getInt("frameRotationDegrees",-1);
+  if(FrameRotation.valid(saved))return saved;
+  boolean portraitPanel=FrameRotation.naturalPortrait(nativeDisplayQuarterTurns(),nativeDisplayPortrait());
+  switch(prefs.getInt("screenOrientation",ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)){
+   case ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE:return 0;
+   case ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE:return 180;
+   case ActivityInfo.SCREEN_ORIENTATION_PORTRAIT:return portraitPanel?270:90;
+   case ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT:return portraitPanel?90:270;
+   default:return -1;
   }
  }
- private void rotateScreen(String orientation){
-  int next;
-  switch(orientation){
-   case "landscape":next=ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE;break;
-   case "reverseLandscape":next=ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE;break;
-   case "portrait":next=ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;break;
-   case "reversePortrait":next=ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT;break;
-   default:
-    int[] choices=displayOrientations();
-    int current=getRequestedOrientation(),index=getWindowManager().getDefaultDisplay().getRotation();
-    for(int i=0;i<choices.length;i++)if(choices[i]==current){index=i;break;}
-    next=choices[(index+1)%4];
+ private final DisplayManager.DisplayListener frameDisplayListener=new DisplayManager.DisplayListener(){
+  @Override public void onDisplayAdded(int id){}
+  @Override public void onDisplayRemoved(int id){}
+  @Override public void onDisplayChanged(int id){
+   if(id==getWindowManager().getDefaultDisplay().getDisplayId()&&frameViewport!=null)frameViewport.requestLayout();
   }
-  getPreferences(0).edit().putInt("screenOrientation",next).apply();
-  setRequestedOrientation(next);
+ };
+ private void attachFrameViewport(){
+  frameViewport=new FrameLayout(this){
+   private int angle;
+   @Override protected void onMeasure(int widthSpec,int heightSpec){
+    int width=MeasureSpec.getSize(widthSpec),height=MeasureSpec.getSize(heightSpec);
+    angle=FrameRotation.dashboardAngle(nativeDisplayAngle(),selectedFrameRotation);
+    setMeasuredDimension(width,height);
+    View dashboard=getChildAt(0);
+    if(dashboard==null)return;
+    boolean sideways=FrameRotation.swapsAxes(angle);
+    dashboard.measure(MeasureSpec.makeMeasureSpec(sideways?height:width,MeasureSpec.EXACTLY),
+      MeasureSpec.makeMeasureSpec(sideways?width:height,MeasureSpec.EXACTLY));
+   }
+   @Override protected void onLayout(boolean changed,int left,int top,int right,int bottom){
+    View dashboard=getChildAt(0);
+    if(dashboard==null)return;
+    int width=dashboard.getMeasuredWidth(),height=dashboard.getMeasuredHeight();
+    dashboard.layout(0,0,width,height);
+    dashboard.setPivotX(width/2f);
+    dashboard.setPivotY(height/2f);
+    dashboard.setTranslationX((right-left-width)/2f);
+    dashboard.setTranslationY((bottom-top-height)/2f);
+    dashboard.setRotation(angle);
+   }
+  };
+  frameViewport.addView(web,new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,FrameLayout.LayoutParams.MATCH_PARENT));
+  setContentView(frameViewport);
+  displayManager=(DisplayManager)getSystemService(DISPLAY_SERVICE);
+  if(displayManager!=null)displayManager.registerDisplayListener(frameDisplayListener,new android.os.Handler(getMainLooper()));
  }
  private void applyLockIndicator(){if(web!=null)web.evaluateJavascript("document.body.classList.toggle('screen-locked',"+screenLocked+")",null);}
  private void applyCloudIndicator(){
@@ -102,7 +133,7 @@ public class MainActivity extends Activity {
   String script="(function(){var e=document.getElementById('native-cloud-status');if(!e){e=document.createElement('div');e.id='native-cloud-status';e.setAttribute('role','status');e.style.cssText='position:fixed;bottom:16px;left:110px;z-index:210;padding:10px 16px;border-radius:12px;background:#87552fee;color:#fff;font:13px sans-serif;pointer-events:none';document.body.appendChild(e);}e.textContent='Offline — showing saved data. Changes are unavailable.';e.style.display="+(offline?"'block'":"'none'")+";})()";
   web.evaluateJavascript(script,null);
  }
- protected void onDestroy(){if(server!=null)server.stop();if(web!=null){web.destroy();web=null;}super.onDestroy();}
+ protected void onDestroy(){if(displayManager!=null)displayManager.unregisterDisplayListener(frameDisplayListener);if(server!=null)server.stop();if(web!=null){frameViewport.removeView(web);web.destroy();web=null;}super.onDestroy();}
  private byte[] read(InputStream in) throws IOException {try(InputStream src=in;ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] b=new byte[8192];int n;while((n=src.read(b))!=-1){out.write(b,0,n);if(out.size()>15000000)throw new IOException("File too large");}return out.toByteArray();}}
  class Server extends NanoHTTPD {
   volatile JSONObject state;
@@ -319,7 +350,7 @@ public class MainActivity extends Activity {
     if(req.getMethod()==Method.POST){JSONObject next=new JSONObject(body.get("postData"));try{validateState(next);}catch(Exception e){return error(Response.Status.BAD_REQUEST,"Invalid family data. Reload and try again.");}if(next.getLong("version")!=state.getLong("version"))return error(Response.Status.CONFLICT,"Someone else changed this. Please try again.");if(next.toString().length()>1000000)return error(Response.Status.BAD_REQUEST,"Too much data");next.put("version",state.getLong("version")+1);save(next);}
     return json(state);
    }}}
-   if(path.equals("/api/device")){JSONObject info=new JSONObject();JSONArray urls=new JSONArray();Enumeration<NetworkInterface> nets=NetworkInterface.getNetworkInterfaces();while(nets.hasMoreElements()){Enumeration<InetAddress> ips=nets.nextElement().getInetAddresses();while(ips.hasMoreElements()){InetAddress ip=ips.nextElement();if(ip instanceof Inet4Address&&!ip.isLoopbackAddress())urls.put("http://"+ip.getHostAddress()+":8765/upload#"+photoToken);}}info.put("urls",urls);info.put("calendarConnected",cloudConfigured()?cloudCalendarConnected:!cal.isEmpty());info.put("screenLocked",screenLocked);info.put("photosAvailable",true);info.put("screenOrientation",screenOrientationName());info.put("cloudConnected",cloudConfigured());info.put("cloudManaged",cloudConfigured());info.put("cloudOnline",cloudOnline);info.put("cloudLastSync",cloudLastSync);info.put("cloudError",cloudError);info.put("cloudUrl",cloudUrl);return json(info);}
+   if(path.equals("/api/device")){JSONObject info=new JSONObject();JSONArray urls=new JSONArray();Enumeration<NetworkInterface> nets=NetworkInterface.getNetworkInterfaces();while(nets.hasMoreElements()){Enumeration<InetAddress> ips=nets.nextElement().getInetAddresses();while(ips.hasMoreElements()){InetAddress ip=ips.nextElement();if(ip instanceof Inet4Address&&!ip.isLoopbackAddress())urls.put("http://"+ip.getHostAddress()+":8765/upload#"+photoToken);}}info.put("urls",urls);info.put("calendarConnected",cloudConfigured()?cloudCalendarConnected:!cal.isEmpty());info.put("screenLocked",screenLocked);info.put("photosAvailable",true);info.put("frameRotation",currentFrameRotation());info.put("cloudConnected",cloudConfigured());info.put("cloudManaged",cloudConfigured());info.put("cloudOnline",cloudOnline);info.put("cloudLastSync",cloudLastSync);info.put("cloudError",cloudError);info.put("cloudUrl",cloudUrl);return json(info);}
    if(cloudConfigured()&&req.getMethod()==Method.POST&&(path.equals("/api/screen-lock")||path.equals("/api/calendar-setting")))return error(Response.Status.FORBIDDEN,"Use the online parent page to manage the frame lock and calendar.");
    if(path.equals("/api/screen-lock")&&req.getMethod()==Method.POST){if(req.getRemoteIpAddress().equals("127.0.0.1"))return error(Response.Status.FORBIDDEN,"Use your phone to lock or unlock the frame.");boolean locked=new JSONObject(body.get("postData")).getBoolean("locked");screenLocked=locked;getPreferences(0).edit().putBoolean("screenLocked",locked).commit();runOnUiThread(()->applyLockIndicator());return json(new JSONObject().put("screenLocked",screenLocked));}
    if(path.equals("/api/calendar-setting")&&req.getMethod()==Method.POST){String url=new JSONObject(body.get("postData")).getString("url").trim();if(!url.isEmpty()){URL u=new URL(url);if(!u.getProtocol().equals("https")||!u.getHost().equals("calendar.google.com")||!u.getPath().startsWith("/calendar/ical/")||u.getPort()!=-1) return error(Response.Status.BAD_REQUEST,"Use a Google Calendar Secret address in iCal format.");}cal=url;cache="";cacheAt=0;getPreferences(0).edit().putString("calendar",url).apply();return json("{}");}
@@ -327,27 +358,22 @@ public class MainActivity extends Activity {
    if(path.equals("/api/calendar")){synchronized(this){if(cal.isEmpty())return error(Response.Status.NOT_FOUND,"Connect Google Calendar in Settings.");if(System.currentTimeMillis()-cacheAt>300000){HttpURLConnection c=(HttpURLConnection)new URL(cal).openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(10000);c.setReadTimeout(10000);try{if(c.getResponseCode()!=200)return error(Response.Status.INTERNAL_ERROR,"Google Calendar could not be loaded. Check the calendar link in Settings.");cache=new String(read(c.getInputStream()),StandardCharsets.UTF_8);cacheAt=System.currentTimeMillis();}finally{c.disconnect();}}return newFixedLengthResponse(Response.Status.OK,"text/calendar",cache);}}
    File photos=new File(getFilesDir(),"photos");photos.mkdirs();
    if(path.equals("/api/photos")){JSONArray a=new JSONArray();String[] names=photos.list();if(names!=null){Arrays.sort(names);for(String n:names)if(n.endsWith(".jpg"))a.put(n);}return json(a);}
-   if(path.equals("/api/photo-angles")){
-    android.content.SharedPreferences angles=getSharedPreferences("photo-angles",MODE_PRIVATE);
-    if(req.getMethod()==Method.GET)return json(new JSONObject(angles.getAll()));
-    if(req.getMethod()!=Method.POST)return error(Response.Status.METHOD_NOT_ALLOWED,"Use GET or POST.");
-    JSONObject change=new JSONObject(body.get("postData"));
-    String name=change.optString("name");
-    Object value=change.opt("angle");
-    if(!name.matches("[a-f0-9-]+\\.jpg")||!(value instanceof Number)||!StatePolicy.integer(value)||Math.abs(((Number)value).doubleValue())>180)
-     return error(Response.Status.BAD_REQUEST,"Choose a photo and an angle between −180° and 180°.");
+   if(path.startsWith("/photo/")){String name=path.substring(7);if(!name.matches("[a-f0-9-]+\\.jpg"))return error(Response.Status.BAD_REQUEST,"Invalid photo");File photo=new File(photos,name);if(req.getMethod()==Method.POST){if(!photo.delete())return error(Response.Status.NOT_FOUND,"Photo not found");return json("{}");}return newFixedLengthResponse(Response.Status.OK,"image/jpeg",new FileInputStream(photo),photo.length());}
+   if(path.equals("/api/rotate-screen")&&req.getMethod()==Method.POST){
+    if(!admin||!local)return error(Response.Status.FORBIDDEN,"Open this on the frame.");
+    if(screenLocked)return error(Response.Status.FORBIDDEN,"Unlock the frame before rotating it.");
+    Object value=new JSONObject(body.get("postData")).opt("rotation");
+    if(!StatePolicy.integer(value)||!FrameRotation.valid(((Number)value).intValue())||((Number)value).doubleValue()!=((Number)value).intValue())
+     return error(Response.Status.BAD_REQUEST,"Choose 0°, 90°, 180°, or 270°.");
+    int rotation=((Number)value).intValue();
     synchronized(this){
-     if(!new File(photos,name).isFile())return error(Response.Status.NOT_FOUND,"Photo not found");
-     int angle=((Number)value).intValue();
-     android.content.SharedPreferences.Editor edit=angles.edit();
-     if(angle==0)edit.remove(name);
-     else edit.putInt(name,angle);
-     if(!edit.commit())return error(Response.Status.INTERNAL_ERROR,"Could not save photo rotation.");
+     if(!getPreferences(0).edit().putInt("frameRotationDegrees",rotation).commit())
+      return error(Response.Status.INTERNAL_ERROR,"Could not save frame rotation.");
+     selectedFrameRotation=rotation;
     }
-    return json("{}");
+    runOnUiThread(()->{if(frameViewport!=null)frameViewport.requestLayout();});
+    return json(new JSONObject().put("frameRotation",rotation));
    }
-   if(path.startsWith("/photo/")){String name=path.substring(7);if(!name.matches("[a-f0-9-]+\\.jpg"))return error(Response.Status.BAD_REQUEST,"Invalid photo");File photo=new File(photos,name);if(req.getMethod()==Method.POST){synchronized(this){if(!photo.delete())return error(Response.Status.NOT_FOUND,"Photo not found");getSharedPreferences("photo-angles",MODE_PRIVATE).edit().remove(name).apply();}return json("{}");}return newFixedLengthResponse(Response.Status.OK,"image/jpeg",new FileInputStream(photo),photo.length());}
-   if(path.equals("/api/rotate-screen")&&req.getMethod()==Method.POST){if(!admin||!local)return error(Response.Status.FORBIDDEN,"Open this on the frame.");if(screenLocked)return error(Response.Status.FORBIDDEN,"Unlock the frame before rotating it.");String orientation=new JSONObject(body.get("postData")).optString("orientation");if(!Arrays.asList("","landscape","reverseLandscape","portrait","reversePortrait").contains(orientation))return error(Response.Status.BAD_REQUEST,"Choose a screen orientation.");runOnUiThread(()->rotateScreen(orientation));return json("{}");}
    if(path.equals("/api/android-settings")&&req.getMethod()==Method.POST){if(!req.getRemoteIpAddress().equals("127.0.0.1"))return error(Response.Status.FORBIDDEN,"Open this on the frame.");runOnUiThread(()->startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS)));return json("{}");}
    if(path.equals("/api/frameo")&&req.getMethod()==Method.POST){if(!req.getRemoteIpAddress().equals("127.0.0.1"))return error(Response.Status.FORBIDDEN,"Open this on the frame.");runOnUiThread(()->{Intent i=getPackageManager().getLaunchIntentForPackage("net.frameo.frame");if(i!=null)startActivity(i);});return json("{}");}
    return error(Response.Status.NOT_FOUND,"Not found");

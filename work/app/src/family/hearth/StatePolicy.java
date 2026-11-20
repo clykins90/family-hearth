@@ -32,6 +32,10 @@ final class StatePolicy {
      require(Arrays.asList("days","weeks","months").contains(item.get("unit"))&&integer(interval)&&((Number)interval).intValue()>=1&&((Number)interval).doubleValue()<=3650);
      require(calendarDate(item.get("firstDue"))&&(!item.containsKey("lastCompleted")||"".equals(last)||calendarDate(last)));
     }
+    if(key.equals("homeLayout")&&item.containsKey("textScale")){
+     Object scale=item.get("textScale");
+     require(integer(scale)&&((Number)scale).doubleValue()>=80&&((Number)scale).doubleValue()<=120&&((Number)scale).intValue()%5==0);
+    }
     if(key.equals("notes"))require(item.get("text") instanceof String);
     if(key.equals("lessons")){Object time=item.get("time"),minutes=item.get("minutes"),days=item.get("days");require(time instanceof String&&((String)time).matches("([01][0-9]|2[0-3]):[0-5][0-9]")&&integer(minutes)&&((Number)minutes).doubleValue()>=1&&((Number)minutes).doubleValue()<=1440&&days instanceof List&&((List<?>)days).size()<=7);for(Object d:(List<?>)days)require(integer(d)&&((Number)d).doubleValue()>=0&&((Number)d).doubleValue()<=6);}
    }

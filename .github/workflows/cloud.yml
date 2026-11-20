@@ -35,8 +35,8 @@ jobs:
       - name: Native policy checks
         run: |
           mkdir -p work/tests/classes
-          javac -d work/tests/classes work/app/src/family/hearth/{LocalAccess,StatePolicy}.java work/tests/{LocalAccess,StatePolicy,TripPolicy}Test.java
-          for test in LocalAccess StatePolicy TripPolicy; do java -cp work/tests/classes family.hearth.${test}Test; done
+          javac -d work/tests/classes work/app/src/family/hearth/{LocalAccess,StatePolicy,FrameRotation}.java work/tests/{LocalAccess,StatePolicy,TripPolicy,FrameRotation}Test.java
+          for test in LocalAccess StatePolicy TripPolicy FrameRotation; do java -cp work/tests/classes family.hearth.${test}Test; done
   deploy:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: test

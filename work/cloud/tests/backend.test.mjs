@@ -347,3 +347,16 @@ test('maintenance is shared with paired frames and rejects invalid intervals and
  const shared=await (await call('/api/state',{token})).json();
  assert.deepEqual(shared.maintenance,[task]);
 });
+
+test('widget text size saves in the shared layout and only accepts supported values',async()=>{
+ const {call,owner}=setup(),cookie=await owner();
+ await call('/api/admin/seed',{cookie,body:{state:initial}});
+ const widget={id:'school',x:0,y:0,w:6,h:6};
+ for(const textScale of [79,121,111,'115',null]){
+  const response=await call('/api/state',{cookie,body:{...initial,homeLayout:[{...widget,textScale}]}});
+  assert.equal(response.status,400);
+ }
+ const response=await call('/api/state',{cookie,body:{...initial,homeLayout:[{...widget,textScale:115}]}});
+ assert.equal(response.status,200);
+ assert.equal((await response.json()).homeLayout[0].textScale,115);
+});
