@@ -10,10 +10,10 @@ An independent helper starts a root-owned watchdog outside the app's process gro
 This detects startup failures and crashes. It is not a universal undo for every logic bug, Android firmware problem or damaged storage. Family data and photos are retained; future data-format changes need compatible recovery code.
 
 Publishing
-Increase versionCode/versionName, retain a tested source snapshot of the installed release, then run work/publish-release.ps1 -KnownGoodDirectory PATH -RecoveryVersion NUMBER. The recovery number must exceed the candidate. Future releases must exceed both reserved numbers. The script signs and validates both APKs and the release metadata, then deploys through Cloudflare. Do not overwrite an existing release version.
+Increase versionCode/versionName, retain a tested source snapshot of the installed release, then run work/publish-release.ps1 -KnownGoodDirectory PATH -RecoveryVersion NUMBER -StageOnly. The recovery number must exceed the candidate. Future releases must exceed both reserved numbers. The script signs and validates both APKs and the release metadata. Publish the full signed asset set in a new private GitHub release and commit the updated inventory to deploy through GitHub Actions. See CI-CD.txt.
 
 Signing material
-The original private key is outside the source repository in work/private-signing/hearth.p12. Its random password is protected with Windows CurrentUser DPAPI in password.dpapi. Build scripts fail if the key is unavailable. Do not commit these files. A separate encrypted portable/offline backup still needs to be made before this Windows profile or PC is replaced.
+On the original Windows PC, the signing key is outside the repository in work/private-signing/hearth.p12 and its password is protected by Windows CurrentUser DPAPI. A portable PKCS#12 export of the same key can sign on a Mac using a separate passphrase. Keep both keystores outside the source repository. See MAC-RELEASE.txt for the Mac workflow.
 
 The recovery helper is provisioned on this frame. USB remains a last-resort repair option. No open wireless ADB port or remote shell service is required. Cloudflare remains on its Free plan.
 

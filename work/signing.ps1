@@ -1,4 +1,11 @@
 function Invoke-HearthSigning([scriptblock]$Action) {
+ if ($env:HEARTH_SIGNING_KEY -or $env:HEARTH_SIGNING_PASSWORD) {
+  if (!$env:HEARTH_SIGNING_KEY -or !$env:HEARTH_SIGNING_PASSWORD -or !(Test-Path -LiteralPath $env:HEARTH_SIGNING_KEY -PathType Leaf)) {
+   throw 'Set HEARTH_SIGNING_KEY to the Hearth keystore and supply its HEARTH_SIGNING_PASSWORD.'
+  }
+  & $Action
+  return
+ }
  $signingRoot=Join-Path $PSScriptRoot 'private-signing'
  $key=Join-Path $signingRoot 'hearth.p12'
  $protected=Join-Path $signingRoot 'password.dpapi'

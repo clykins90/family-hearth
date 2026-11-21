@@ -10,6 +10,7 @@ https://dash.cloudflare.com/profile/api-tokens
 
 Android releases
 Cloud CI preserves the existing signed APKs; it does not hold the Android private signing key. The asset inventory pins a private GitHub release and every file's hash/size. The public certificate verifies the signed manifest, candidate and recovery package. Missing or changed artifacts fail deployment. When publishing another frame version, upload a NEW release with all retained APKs and the new signed latest.json, then update work/ci/frame-assets.json and commit/push. Do not overwrite existing releases.
+See MAC-RELEASE.txt for signing and staging from a Mac.
 
 Recovery
 If tests or asset validation fail, production is unchanged. If deploy or smoke checks fail, inspect Actions before retrying. Revert a bad cloud source commit and push, or use Cloudflare's deployment rollback for urgent recovery. Database migrations are not automatically reversed; use additive, backward-compatible migrations. Frame automatic rollback remains separate.

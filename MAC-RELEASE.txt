@@ -1,0 +1,71 @@
+Shipping Hearth from a Mac
+
+Set up once
+
+1. Copy the password-protected Hearth-Mac.p12 from the Windows signing PC
+   into ~/.hearth-signing on your Mac. Save the passphrase separately in your
+   password manager. Keep the keystore outside the Git checkout.
+2. Install PowerShell 7 (pwsh), JDK 17, Node.js 24, Git and GitHub CLI (gh).
+   In Android Studio's SDK Manager, install Android SDK Platform 34 and
+   Android SDK Build-Tools 34.0.0. If you use a custom SDK location, set
+   ANDROID_HOME to that folder.
+3. Run gh auth login and clone clykins90/family-hearth if needed.
+
+Verify the key on the Mac
+
+Run this in Terminal. Keytool prompts for the passphrase.
+
+  /usr/libexec/java_home -v 17 --exec keytool -list -v -storetype PKCS12 -keystore "$HOME/.hearth-signing/Hearth-Mac.p12" -alias hearth
+
+Confirm the entry type is PrivateKeyEntry and the SHA-256 fingerprint is
+09:50:D1:1E:20:56:71:85:C0:E2:19:25:13:A4:1F:96:96:31:8D:9A:E6:AD:DD:1A:56:78:9A:BE:88:6D:A3:9F
+
+Stage a release
+
+Start PowerShell with pwsh from a fresh checkout of main. The example below
+uses installed frame version 50, candidate 52 and recovery 53. Check the
+actual installed version in Hearth first. Use its deployed source revision
+as the recovery baseline and choose two new version codes above every APK
+version listed in work/ci/frame-assets.json. Version 50 is commit bad20d9.
+
+  $baseline = "$HOME/.hearth-signing/baseline-50"
+  git worktree add --detach $baseline bad20d9
+  node work/ci/restore-frame-assets.mjs
+
+Update versionCode and versionName in work/app/AndroidManifest.xml for your
+candidate. Before staging, confirm the baseline is from the signed release
+currently installed on the frame. Stop if the worktree or asset restore fails.
+
+  $env:HEARTH_SIGNING_KEY = "$HOME/.hearth-signing/Hearth-Mac.p12"
+  $env:HEARTH_SIGNING_PASSWORD = Read-Host 'Keystore passphrase' -MaskInput
+  try {
+    ./work/publish-release.ps1 -KnownGoodDirectory "$baseline/work/app" -RecoveryVersion 53 -StageOnly
+  } finally {
+    Remove-Item Env:HEARTH_SIGNING_KEY, Env:HEARTH_SIGNING_PASSWORD
+  }
+
+Publish and deploy
+
+Continue after staging prints that the signed release passed verification.
+Update the example tag to match the candidate's versionCode.
+
+  $tag = 'frame-assets-52'
+  $assets = @(Get-ChildItem work/cloud/public/releases -File |
+    Where-Object Name -Match '^(hearth-\d+\.apk|latest\.json)$' | Sort-Object Name)
+  $inventory = [ordered]@{tag=$tag; files=@(foreach ($asset in $assets) {
+    [ordered]@{sha256=(Get-FileHash -LiteralPath $asset.FullName).Hash.ToLowerInvariant(); name=$asset.Name; size=$asset.Length}
+  })}
+  $inventory | ConvertTo-Json -Depth 4 | Set-Content work/ci/frame-assets.json -Encoding utf8NoBOM
+  $paths = $assets.FullName
+  gh release create $tag @paths --draft --target (git rev-parse HEAD) --title $tag
+
+Check the draft release in GitHub for both new APKs, latest.json and the retained
+APKs. Once all files have uploaded, publish the draft and push the source.
+
+  gh release edit $tag --draft=false
+  git add -- work/app/AndroidManifest.xml work/ci/frame-assets.json
+  git commit -m "Publish signed Hearth frame assets $tag"
+  git push origin main
+
+Check the Test and deploy Hearth workflow in GitHub Actions after the push.
+Confirm that Hearth reports the new version installed on the paired frame.
