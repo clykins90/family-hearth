@@ -1,5 +1,5 @@
 {
-  "tag": "frame-assets-48",
+  "tag": "frame-assets-50",
   "files": [
     {
       "sha256": "83150863b42eb8314fcd30f87176a577785c827bea236b39197680952fc4935c",
@@ -147,26 +147,6 @@
       "size": 489093
     },
     {
-      "sha256": "69faed388d6354ab4d030f134898f651e8de6938a235c7d27479086a76e3f963",
-      "name": "hearth-5.apk",
-      "size": 160696
-    },
-    {
-      "sha256": "cc495922c5d15ad3d2c7b625f7e4b34aaf0fefb02bfa9b84f2a6fa02ecf3cb9f",
-      "name": "hearth-6.apk",
-      "size": 173173
-    },
-    {
-      "sha256": "f5a02c7cca5aedd21055ea3e7844b05bf7c9fd4f647ee1fbf1d8bd17f04f47a4",
-      "name": "hearth-8.apk",
-      "size": 173173
-    },
-    {
-      "sha256": "a7fa7668d97f06fb20b014942a19b2c07f02baddda777383c5ca1884051dfb42",
-      "name": "hearth-9.apk",
-      "size": 173173
-    },
-    {
       "sha256": "406c9d2297ad40172142ef8058c2906dac6f5bb1c4bd9a486e70c35a7375ca47",
       "name": "hearth-46.apk",
       "size": 493189
@@ -187,7 +167,37 @@
       "size": 489093
     },
     {
-      "sha256": "a06533bcf2bd9e38d159edbdd358a429050de75e9914dbfd90729694720d9916",
+      "sha256": "69faed388d6354ab4d030f134898f651e8de6938a235c7d27479086a76e3f963",
+      "name": "hearth-5.apk",
+      "size": 160696
+    },
+    {
+      "sha256": "210254aeded519a96e6fa0c26879b43dcab9bfa01e38ade8eace8c65a02e3074",
+      "name": "hearth-50.apk",
+      "size": 497285
+    },
+    {
+      "sha256": "d9aa9d1a28cc8613edbb4f3306597b55cb43da3bb7e4c70d9f1f8f9c1772bbbf",
+      "name": "hearth-51.apk",
+      "size": 493189
+    },
+    {
+      "sha256": "cc495922c5d15ad3d2c7b625f7e4b34aaf0fefb02bfa9b84f2a6fa02ecf3cb9f",
+      "name": "hearth-6.apk",
+      "size": 173173
+    },
+    {
+      "sha256": "f5a02c7cca5aedd21055ea3e7844b05bf7c9fd4f647ee1fbf1d8bd17f04f47a4",
+      "name": "hearth-8.apk",
+      "size": 173173
+    },
+    {
+      "sha256": "a7fa7668d97f06fb20b014942a19b2c07f02baddda777383c5ca1884051dfb42",
+      "name": "hearth-9.apk",
+      "size": 173173
+    },
+    {
+      "sha256": "d8cc75f02d3e0891b888e9f0f0d21bfbb64bba7134aad099e17cbe427238ed91",
       "name": "latest.json",
       "size": 1065
     }
